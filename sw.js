@@ -1,5 +1,5 @@
 /* Triaje service worker: app shell offline; catálogo/precios los cachea la app en localStorage. */
-const CACHE = 'triaje-shell-v1';
+const CACHE = 'triaje-shell-v2';
 const SHELL = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest', './icon.svg', './icon-maskable.svg'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

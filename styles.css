@@ -151,10 +151,11 @@ main{padding:14px;max-width:980px;margin:0 auto}
 .scan-stage{position:relative;border-radius:16px;overflow:hidden;background:#000;border:1px solid var(--line)}
 .scan-stage video{width:100%;display:block;aspect-ratio:3/4;object-fit:cover}
 .scan-guide{position:absolute;inset:6% 12%;border:2px dashed rgba(232,177,60,.85);border-radius:12px;pointer-events:none}
-.scan-guide::after{content:"código + número aquí";position:absolute;left:0;right:0;bottom:4%;text-align:center;
+.scan-guide::after{content:"carta recta · sin brillo";position:absolute;left:0;right:0;top:2%;text-align:center;
   font-size:.68rem;color:var(--amber);letter-spacing:.08em;text-transform:uppercase;
   background:rgba(0,0,0,.45);padding:3px 0}
-.scan-strip{position:absolute;left:12%;right:12%;bottom:6%;height:12%;border:2px solid var(--amber);border-radius:6px;pointer-events:none}
+/* franja OCR = 14% inferior de la guía (inset 6% 12%): top 81.68%, alto 12.32% — debe coincidir con GUIDE en app.js */
+.scan-strip{position:absolute;left:12%;right:12%;top:81.68%;height:12.32%;border:2px solid var(--amber);border-radius:6px;pointer-events:none}
 .triage-tag{position:absolute;left:10px;right:10px;bottom:10px;background:rgba(16,19,24,.94);border:1px solid var(--amber);
   border-radius:12px;padding:12px;animation:tagin .22s ease-out}
 @keyframes tagin{from{transform:translateY(16px) rotate(-1deg);opacity:0}to{transform:none;opacity:1}}
@@ -198,3 +199,32 @@ main{padding:14px;max-width:980px;margin:0 auto}
 .searchbar{position:relative}
 .searchbar input{padding-left:38px}
 .searchbar svg{position:absolute;left:11px;top:50%;transform:translateY(-50%);width:18px;height:18px;stroke:var(--muted);fill:none;stroke-width:2}
+
+/* captura: barrido + anillo + destello, <1s, no bloquea seguir pasando cartas */
+#capture-fx{position:absolute;inset:6% 12%;pointer-events:none;overflow:hidden;border-radius:12px;z-index:3}
+#capture-fx .fx-sweep{position:absolute;left:0;right:0;top:-18%;height:16%;opacity:0;
+  background:linear-gradient(to bottom,transparent,rgba(255,255,255,.55),transparent)}
+#capture-fx .fx-ring{position:absolute;left:50%;top:50%;width:62%;aspect-ratio:1;border-radius:50%;
+  transform:translate(-50%,-50%) scale(1.5);opacity:0;border:3px solid var(--amber);
+  box-shadow:0 0 0 2px rgba(0,0,0,.25),inset 0 0 24px rgba(255,255,255,.25)}
+#capture-fx .fx-flash{position:absolute;inset:0;background:#fff;opacity:0}
+#capture-fx.run .fx-sweep{animation:fx-sweep .55s ease-out}
+#capture-fx.run .fx-ring{animation:fx-ring .7s cubic-bezier(.2,.8,.3,1)}
+#capture-fx.run .fx-flash{animation:fx-flash .45s ease-out}
+#capture-fx.fx-new .fx-ring{border-color:#57c785}
+#capture-fx.fx-hit .fx-ring{border-color:var(--amber)}
+#capture-fx.fx-bulk .fx-ring{border-color:#8a94a6}
+@keyframes fx-sweep{0%{top:-18%;opacity:0}25%{opacity:1}100%{top:104%;opacity:0}}
+@keyframes fx-ring{0%{transform:translate(-50%,-50%) scale(1.5);opacity:0}
+  30%{opacity:1}70%{transform:translate(-50%,-50%) scale(.92);opacity:1}
+  100%{transform:translate(-50%,-50%) scale(.88);opacity:0}}
+@keyframes fx-flash{0%{opacity:0}18%{opacity:.35}100%{opacity:0}}
+.triage-tag{animation:tag-pop .38s cubic-bezier(.2,1.4,.4,1)}
+.triage-tag.tag-new{border-color:#57c785}
+.triage-tag.tag-hit{border-color:var(--amber)}
+.triage-tag.tag-bulk{border-color:#8a94a6}
+@keyframes tag-pop{0%{transform:translateY(26px) scale(.94);opacity:0}
+  60%{transform:translateY(-3px) scale(1.01);opacity:1}100%{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){
+  #capture-fx.run .fx-sweep,#capture-fx.run .fx-ring,#capture-fx.run .fx-flash,.triage-tag{animation-duration:.01s}
+}

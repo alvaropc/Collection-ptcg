@@ -166,10 +166,19 @@ function tone(freq, t0, dur, type='sine', gain=.18){
   g.gain.exponentialRampToValueAtTime(.0001, ctx.currentTime + t0 + dur);
   o.connect(g).connect(ctx.destination); o.start(ctx.currentTime + t0); o.stop(ctx.currentTime + t0 + dur + .05);
 }
+function sweepTone(f0, f1, dur){
+  const ctx = ac(), o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(f0, ctx.currentTime);
+  o.frequency.exponentialRampToValueAtTime(f1, ctx.currentTime + dur);
+  g.gain.setValueAtTime(.12, ctx.currentTime);
+  g.gain.exponentialRampToValueAtTime(.0001, ctx.currentTime + dur + .05);
+  o.connect(g).connect(ctx.destination); o.start(); o.stop(ctx.currentTime + dur + .1);
+}
 function playTriage(kind){
   if(!S.settings.sound) return;
   try{
-    if(kind === 'new'){ noiseBurst(.18, 3200, .25); tone(660, .05, .35); tone(990, .14, .45); navigator.vibrate && navigator.vibrate([15,40,30]); }
+    if(kind === 'new'){ noiseBurst(.06, 5200, .3); sweepTone(500, 1400, .22); tone(660, .16, .3); tone(990, .24, .45); navigator.vibrate && navigator.vibrate([15,40,30]); }
     else if(kind === 'hit'){ noiseBurst(.07, 5200, .3); [880,1174,1568].forEach((f,i)=>tone(f, i*.07, .4, 'triangle', .16)); navigator.vibrate && navigator.vibrate(90); }
     else { noiseBurst(.12, 300, .35); navigator.vibrate && navigator.vibrate(12); }
   }catch(e){}
@@ -1041,52 +1050,207 @@ async function getOcr(){
   await ocrWorker.setParameters({tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/- '});
   return ocrWorker;
 }
-/* OCR de la franja inferior: código de expansión + número (ej. DLR 141/103) */
-async function ocrStrip(videoEl){
-  const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
-  if(!vw) throw new Error('Cámara sin imagen todavía');
-  const canvas = document.createElement('canvas');
-  // guía en pantalla: inset 6% 12%; franja inferior de la carta
-  const gx = vw*0.12, gw = vw*0.76, gy = vh*0.06, gh = vh*0.88;
-  const sx = gx, sy = gy + gh*0.80, sw = gw, sh = gh*0.20;
-  canvas.width = 1200; canvas.height = Math.round(1200*sh/sw);
-  const ctx = canvas.getContext('2d');
-  ctx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-  const img = ctx.getImageData(0,0,canvas.width,canvas.height);
-  for(let i=0;i<img.data.length;i+=4){
-    const g = (img.data[i]+img.data[i+1]+img.data[i+2])/3;
-    const v = g > 140 ? 255 : 0;
-    img.data[i]=img.data[i+1]=img.data[i+2]=v;
+/* OCR-PURE-START — funciones puras, testeables en Node (tests/ocr-parse.test.mjs) */
+const KNOWN_SET_CODES = ['DLR','MEG','PFL','ASC','POR','SVI','PAL','OBF','MEW','PAR','PAF','TEF','TWM','SFA','SCR','SSP','PRE','JTG','DRI','BLK','WHT'];
+function editDistance1(a,b){
+  if(Math.abs(a.length-b.length)>1) return false;
+  if(a===b) return true;
+  let i=0,j=0,diff=0;
+  while(i<a.length && j<b.length){
+    if(a[i]===b[j]){ i++; j++; continue; }
+    if(++diff>1) return false;
+    if(a.length>b.length) i++; else if(b.length>a.length) j++; else { i++; j++; }
   }
-  ctx.putImageData(img,0,0);
-  const worker = await getOcr();
-  const {data} = await worker.recognize(canvas);
-  return {text:(data.text||'').toUpperCase(), canvas};
+  return diff + (a.length-i) + (b.length-j) <= 1;
 }
-function parseCardCode(text){
-  const t = text.replace(/[^A-Z0-9/\s-]/g,' ');
-  const m = t.match(/\b([A-Z]{2,5})\s*[- ]?\s*(\d{1,3})\s*\/\s*(\d{1,3})\b/) || t.match(/\b([A-Z]{2,5})\s+(\d{1,3})\b/);
-  if(!m) return null;
-  return {code:m[1], number:m[2].padStart(3,'0'), raw:m[0]};
+function fixSetCode(code, known){
+  const list = (known && known.length ? known : KNOWN_SET_CODES).map(c=>String(c).toUpperCase());
+  if(list.includes(code)) return code;
+  const near = list.filter(c => editDistance1(code,c));
+  return near.length===1 ? near[0] : code;
 }
+function ocrNum(s){ return s.replace(/[OQ]/g,'0').replace(/[IL|]/g,'1').replace(/S/g,'5').replace(/B/g,'8').replace(/Z/g,'2'); }
+function ocrCode(s){ return s.replace(/0/g,'O').replace(/1/g,'I').replace(/5/g,'S').replace(/8/g,'B'); }
+function parseCardCode(text, knownCodes){
+  if(!text) return null;
+  const t = ' ' + String(text).toUpperCase().replace(/[^A-Z0-9/\s-]/g,' ').replace(/\s+/g,' ') + ' ';
+  const NUM = '[0-9OQILSBZ]{1,3}';
+  const patterns = [
+    // DLR EN 026/103 · DLR 026/103 · DLR-026/103 · DLR026/103
+    new RegExp('\\b([A-Z]{2,5}|[A-Z][A-Z0-9]{2,4})\\s*(?:EN|ES)?\\s*[- ]?\\s*(' + NUM + ')\\s*/\\s*(' + NUM + ')\\b'),
+    // DLR 026 (sin total) — exige separador para no confundir con palabras
+    new RegExp('\\b([A-Z]{2,5}|[A-Z][A-Z0-9]{2,4})\\s+(?:EN|ES\\s+)?(' + NUM + ')\\b'),
+  ];
+  for(const re of patterns){
+    for(const m of t.matchAll(new RegExp(re.source,'g'))){
+      const code = ocrCode(m[1]);
+      if(!/[A-Z]/.test(code)) continue;
+      if(['EN','ES','HP','EX','GX','VMAX','VSTAR'].includes(code)) continue;
+      const num = ocrNum(m[2]);
+      if(!/^\d{1,3}$/.test(num)) continue;
+      return {code:fixSetCode(code, knownCodes), number:num.padStart(3,'0'), total:m[3]?parseInt(ocrNum(m[3]),10):null, raw:m[0].trim()};
+    }
+  }
+  // Solo número/total (para pre-rellenar el fallback manual)
+  const only = t.match(new RegExp('\\b(' + NUM + ')\\s*/\\s*(' + NUM + ')\\b'));
+  if(only && /\d/.test(only[1])) return {code:null, number:ocrNum(only[1]).padStart(3,'0'), total:parseInt(ocrNum(only[2]),10), raw:only[0].trim()};
+  return null;
+}
+/* OCR-PURE-END */
 let setCodeMap = null;
-async function resolveCode(code, number){
-  if(!setCodeMap){
-    setCodeMap = {};
+async function ensureSetCodeMap(){
+  if(setCodeMap) return setCodeMap;
+  setCodeMap = {};
+  try{
     const sets = await getSets();
     for(const s of sets){
       const detail = cache['/sets/'+s.id];
       if(detail && detail.d.abbreviation && detail.d.abbreviation.official)
         setCodeMap[detail.d.abbreviation.official.toUpperCase()] = s.id;
     }
-    // códigos impresos conocidos de expansiones recientes (verificados en TCGdex)
-    Object.assign(setCodeMap, {DLR:'me06', MEG:'me01', PFL:'me02', ASC:'me02.5', POR:'me03', SVI:'sv01'});
-  }
-  const setId = setCodeMap[code];
+  }catch(e){ /* sin red: quedan los códigos conocidos */ }
+  Object.assign(setCodeMap, {DLR:'me06', MEG:'me01', PFL:'me02', ASC:'me02.5', POR:'me03', SVI:'sv01'});
+  return setCodeMap;
+}
+async function resolveCode(code, number, total){
+  if(!code) return null;
+  const map = await ensureSetCodeMap();
+  const setId = map[code];
   if(!setId) return null;
   const set = await getSet(setId);
+  // El total impreso (026/103) desambigua códigos mal leídos: DLR es /103, DRI es /182.
+  if(total && set.cardCount && set.cardCount.official && set.cardCount.official !== total) return null;
   const card = set.cards.find(c => c.localId === number || parseInt(c.localId,10) === parseInt(number,10));
   return card ? getCard(card.id) : null;
+}
+/* Geometría compartida guía↔recorte. La guía CSS es inset:6% 12% sobre el
+   escenario 3/4 y la franja OCR es su 14% inferior:
+   CSS .scan-strip { left:12%; right:12%; top:81.68%; height:12.32% }.
+   El vídeo va con object-fit:cover, así que primero se calcula qué parte
+   del frame se ve de verdad; recortar sobre el frame entero desplazaba
+   la franja respecto a la guía (causa principal del fallo). */
+const GUIDE = {x:0.12, y:0.06, w:0.76, h:0.88, stripFrac:0.14};
+function visibleFrameRect(videoEl){
+  const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
+  const stageW = videoEl.clientWidth || vw, stageH = videoEl.clientHeight || vh;
+  const scale = Math.max(stageW/vw, stageH/vh);
+  const w = stageW/scale, h = stageH/scale;
+  return {x:(vw-w)/2, y:(vh-h)/2, w, h};
+}
+function cropCanvas(videoEl, fx, fy, fw, fh, rotate180){
+  const vis = visibleFrameRect(videoEl);
+  const sx = vis.x + vis.w*fx, sy = vis.y + vis.h*fy, sw = vis.w*fw, sh = vis.h*fh;
+  const targetH = 380;
+  const canvas = document.createElement('canvas');
+  canvas.height = targetH;
+  canvas.width = Math.max(200, Math.min(1800, Math.round(targetH*sw/sh)));
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  if(rotate180){ ctx.translate(canvas.width, canvas.height); ctx.rotate(Math.PI); }
+  const pad = 24;
+  ctx.drawImage(videoEl, sx, sy, sw, sh, pad, pad, canvas.width-pad*2, canvas.height-pad*2);
+  return canvas;
+}
+/* Preprocesado: grises + estiramiento de contraste; variantes 'gray' (sin
+   binarizar, Tesseract binariza bien solo), 'otsu' y 'adaptive' (media
+   local). El corte fijo a 140 destruía el texto pequeño sobre azul. */
+function preprocess(canvas, mode){
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width, h = canvas.height;
+  const img = ctx.getImageData(0,0,w,h), d = img.data;
+  const gray = new Uint8ClampedArray(w*h);
+  const hist = new Array(256).fill(0);
+  for(let i=0,p=0;i<d.length;i+=4,p++){
+    const g = Math.round(0.299*d[i] + 0.587*d[i+1] + 0.114*d[i+2]);
+    gray[p] = g; hist[g]++;
+  }
+  const total = w*h;
+  const pct = q => { let acc=0; for(let v=0;v<256;v++){ acc+=hist[v]; if(acc>=total*q) return v; } return 255; };
+  const lo = pct(0.02), hi = Math.max(lo+1, pct(0.98));
+  for(let p=0;p<total;p++) gray[p] = Math.max(0, Math.min(255, (gray[p]-lo)*255/(hi-lo)));
+  let out = gray;
+  if(mode === 'otsu'){
+    const h2 = new Array(256).fill(0);
+    for(let p=0;p<total;p++) h2[gray[p]]++;
+    let sum=0; for(let v=0;v<256;v++) sum += v*h2[v];
+    let sumB=0, wB=0, best=-1, thr=140;
+    for(let v=0;v<256;v++){
+      wB += h2[v]; if(!wB) continue;
+      const wF = total-wB; if(!wF) break;
+      sumB += v*h2[v];
+      const mB=sumB/wB, mF=(sum-sumB)/wF, between=wB*wF*(mB-mF)*(mB-mF);
+      if(between>best){ best=between; thr=v; }
+    }
+    out = gray.map(g => g>thr ? 255 : 0);
+  } else if(mode === 'adaptive'){
+    const integral = new Float64Array((w+1)*(h+1));
+    for(let y=0;y<h;y++){ let row=0;
+      for(let x=0;x<w;x++){ row += gray[y*w+x]; integral[(y+1)*(w+1)+x+1] = integral[y*(w+1)+x+1] + row; } }
+    const r = Math.max(12, Math.round(w/40)), C = 18;
+    out = new Uint8ClampedArray(total);
+    for(let y=0;y<h;y++) for(let x=0;x<w;x++){
+      const x0=Math.max(0,x-r), x1=Math.min(w,x+r+1), y0=Math.max(0,y-r), y1=Math.min(h,y+r+1);
+      const s = integral[y1*(w+1)+x1]-integral[y0*(w+1)+x1]-integral[y1*(w+1)+x0]+integral[y0*(w+1)+x0];
+      out[y*w+x] = gray[y*w+x] < s/((x1-x0)*(y1-y0)) - C ? 0 : 255;
+    }
+  }
+  for(let i=0,p=0;i<d.length;i+=4,p++){ d[i]=d[i+1]=d[i+2]=out[p]; d[i+3]=255; }
+  ctx.putImageData(img,0,0);
+  return canvas;
+}
+/* Multi-intento: franja, esquina inferior izquierda ampliada y ambas
+   rotadas 180° (carta del revés), cruzadas con preprocesado y PSM.
+   Para en cuanto un intento parsea y resuelve a una carta real. */
+async function ocrScan(videoEl, onProgress){
+  if(!videoEl.videoWidth) throw new Error('Cámara sin imagen todavía');
+  const worker = await getOcr();
+  const map = await ensureSetCodeMap();
+  const known = [...new Set([...KNOWN_SET_CODES, ...Object.keys(map)])];
+  const g = GUIDE, stripY = g.y + g.h*(1-g.stripFrac), stripH = g.h*g.stripFrac;
+  const cornerY = g.y + g.h*0.82, cornerH = g.h*0.18;
+  const crops = [
+    {name:'franja',            fx:g.x, fy:stripY,  fw:g.w,      fh:stripH,  rot:false},
+    {name:'esquina',           fx:g.x, fy:cornerY, fw:g.w*0.52, fh:cornerH, rot:false},
+    {name:'franja del revés',  fx:g.x, fy:g.y,     fw:g.w,      fh:stripH,  rot:true},
+    {name:'esquina del revés', fx:g.x+g.w*0.48, fy:g.y, fw:g.w*0.52, fh:cornerH, rot:true},
+  ];
+  const variants = [
+    {mode:'gray',     psm:'6'},
+    {mode:'adaptive', psm:'11'},
+    {mode:'gray',     psm:'7'},
+    {mode:'otsu',     psm:'6'},
+  ];
+  const rawTexts = [];
+  let bestParsed = null;
+  for(const crop of crops){
+    for(const v of variants){
+      if(onProgress) onProgress('Leyendo… (' + crop.name + ')');
+      const canvas = preprocess(cropCanvas(videoEl, crop.fx, crop.fy, crop.fw, crop.fh, crop.rot), v.mode);
+      try{ await worker.setParameters({tessedit_pageseg_mode:v.psm}); }catch(e){ /* CDN sin PSM: sigue con el defecto */ }
+      const {data} = await worker.recognize(canvas);
+      const text = (data.text||'').toUpperCase().replace(/\s+/g,' ').trim();
+      if(text) rawTexts.push(text);
+      const parsed = parseCardCode(text, known);
+      if(parsed && parsed.code){
+        let card = await resolveCode(parsed.code, parsed.number, parsed.total).catch(()=>null);
+        if(card) return {card, parsed, rawTexts};
+        // Código mal leído (ej. DR por DLR): candidatos a distancia 1,
+        // aceptados solo si el total impreso encaja con esa expansión.
+        if(parsed.total){
+          const near = known.filter(c => c !== parsed.code && editDistance1(parsed.code, c));
+          const hits = [];
+          for(const c of near){
+            const cc = await resolveCode(c, parsed.number, parsed.total).catch(()=>null);
+            if(cc) hits.push({code:c, card:cc});
+          }
+          if(hits.length === 1) return {card:hits[0].card, parsed:{...parsed, code:hits[0].code}, rawTexts};
+        }
+        if(!bestParsed || (parsed.total && !bestParsed.total)) bestParsed = parsed;
+      } else if(parsed && !bestParsed) bestParsed = parsed;
+    }
+  }
+  return {card:null, parsed:bestParsed, rawTexts};
 }
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
@@ -1104,7 +1268,7 @@ async function viewScan(){
     </div>
     <div class="scan-stage">
       <video id="scan-video" playsinline muted></video>
-      <div class="scan-guide"></div><div class="scan-strip"></div>
+      <div class="scan-guide"></div><div class="scan-strip"></div><div id="capture-fx" hidden><div class="fx-sweep"></div><div class="fx-ring"></div><div class="fx-flash"></div></div>
       <div id="triage-slot"></div>
     </div>
     <div class="row wrap" style="margin-top:12px">
@@ -1112,7 +1276,7 @@ async function viewScan(){
       <button class="btn ghost" id="scan-auto">Auto</button>
       <button class="btn ghost" id="scan-byok">IA con mi clave</button>
     </div>
-    <p class="tiny muted" id="scan-status">El OCR lee el código y número de abajo (ej. DLR 141/103). Sin IA salvo que pulses el botón BYOK.</p>
+    <p class="tiny muted" id="scan-status">Carta recta dentro de la guía, código de abajo en la franja amarilla y sin brillo. Lee ej. DLR 141/103, también del revés. Sin IA salvo que pulses BYOK.</p>
     <h2>Fallback manual instantáneo</h2>
     <div class="grid2">
       <input id="man-code" placeholder="Código (DLR)" style="text-transform:uppercase">
@@ -1147,8 +1311,11 @@ async function viewScan(){
       scanSession.label = $('#op-label').value; scanSession.cost = Number($('#op-cost').value)||0;
     }
     playTriage(kind);
+    const fx = $('#capture-fx');
+    if(fx){ fx.hidden = false; fx.className = 'fx-' + kind; void fx.offsetWidth; fx.classList.add('run');
+      clearTimeout(fx._t); fx._t = setTimeout(() => { fx.hidden = true; fx.classList.remove('run'); }, 850); }
     const label = kind==='new' ? 'Nueva para tu colección' : kind==='hit' ? 'Repetida valiosa: a cambios/venta' : 'Repetida bulk';
-    $('#triage-slot').innerHTML = `<div class="triage-tag">
+    $('#triage-slot').innerHTML = `<div class="triage-tag tag-${kind}">
       <span class="dymo ${kind==='new'?'green':kind==='hit'?'amber':'red'}">${label}</span>
       <div class="row" style="margin-top:8px">${card.image?`<img src="${imgUrl(card)}" style="width:52px;border-radius:6px">`:''}
       <span class="grow"><b>${esc(card.name)}</b> <span class="muted small">${esc(card.set.name)} ${esc(card.localId)}</span><br>
@@ -1164,16 +1331,26 @@ async function viewScan(){
     if(busy) return; busy = true;
     const status = $('#scan-status');
     try{
-      status.textContent = 'Leyendo código y número…';
-      const {text} = await ocrStrip(video);
-      const parsed = parseCardCode(text);
-      if(!parsed){ status.textContent = 'No leí el código ("' + text.trim().slice(0,40) + '"). Acerca la carta, evita brillo, o usa el fallback manual / IA con tu clave.'; return; }
-      status.textContent = 'Leído: ' + parsed.code + ' ' + parsed.number + ' · buscando…';
-      const card = await resolveCode(parsed.code, parsed.number);
-      if(!card){ status.textContent = 'Código ' + parsed.code + ' no resuelto. Prueba el fallback manual con el nombre.'; return; }
-      await handleCard(card);
-      status.textContent = 'Listo. Siguiente carta.';
-    }catch(e){ status.textContent = 'OCR no disponible: ' + e.message; }
+      const {card, parsed, rawTexts} = await ocrScan(video, msg => { status.textContent = msg; });
+      if(card){
+        await handleCard(card);
+        status.textContent = 'Leído: ' + parsed.code + ' ' + parsed.number + '. Listo, siguiente carta.';
+        return;
+      }
+      const raw = rawTexts.join(' | ').slice(0,90);
+      if(parsed && parsed.code){
+        $('#man-code').value = parsed.code; $('#man-num').value = parsed.number;
+        status.textContent = 'Leí ' + parsed.code + ' ' + parsed.number + ' pero no existe esa carta. Revisa el código abajo o busca por nombre. OCR: «' + raw + '»';
+        $('#man-num').focus(); $('#man-num').select();
+      } else if(parsed && parsed.number){
+        $('#man-num').value = parsed.number;
+        status.textContent = 'Leí el número ' + parsed.number + ' pero no el código. Escríbelo abajo (ej. DLR) y pulsa Añadir. OCR: «' + raw + '»';
+        $('#man-code').focus();
+      } else {
+        status.textContent = 'No leí el código. Carta recta, código de abajo dentro de la franja amarilla y sin brillo. O escribe código + número abajo. OCR: «' + (raw || 'nada') + '»';
+        $('#man-code').focus();
+      }
+    }catch(e){ status.textContent = 'OCR no disponible: ' + e.message + '. Fallback manual abajo.'; $('#man-code').focus(); }
     finally{ busy = false; }
   }
   $('#scan-shot').addEventListener('click', shoot);
