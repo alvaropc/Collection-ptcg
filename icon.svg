@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#14171c"/>
+  <rect x="96" y="64" width="320" height="384" rx="28" fill="#232a33" stroke="#3d4654" stroke-width="10"/>
+  <rect x="150" y="64" width="14" height="384" fill="#3d4654"/>
+  <circle cx="128" cy="140" r="13" fill="#8a94a6"/>
+  <circle cx="128" cy="256" r="13" fill="#8a94a6"/>
+  <circle cx="128" cy="372" r="13" fill="#8a94a6"/>
+  <rect x="206" y="128" width="150" height="210" rx="14" fill="none" stroke="#e8b13c" stroke-width="14"/>
+  <path d="M206 300 L281 210 L356 300" fill="none" stroke="#e8b13c" stroke-width="14" stroke-linejoin="round"/>
+  <rect x="206" y="368" width="150" height="34" rx="6" fill="#0c0e11"/>
+  <text x="281" y="393" font-family="monospace" font-size="24" font-weight="bold" fill="#f5f5f5" text-anchor="middle" letter-spacing="4">TRIAJE</text>
+</svg>

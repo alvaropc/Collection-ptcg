@@ -1,0 +1,1672 @@
+'use strict';
+/* TRIAJE · mesa del coleccionista — PWA sin servidor.
+   Datos del usuario en localStorage (offline-first) + copia opcional a su Google Drive.
+   Catálogo y precios: TCGdex (api.tcgdex.net/v2/es), precios Cardmarket EUR diarios. */
+const API = 'https://api.tcgdex.net/v2/es';
+const $ = (s, r=document) => r.querySelector(s);
+const $$ = (s, r=document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const eur = n => (n==null || isNaN(n)) ? '—' : Number(n).toLocaleString('es-ES',{style:'currency',currency:'EUR'});
+const uid = () => Math.random().toString(36).slice(2,9) + Date.now().toString(36).slice(-4);
+const today = () => new Date().toISOString().slice(0,10);
+const norm = s => String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+
+/* ---------- especies / generaciones / legendarios ---------- */
+const SPECIES = ["Bulbasaur", "Ivysaur", "Venusaur", "Charmander", "Charmeleon", "Charizard", "Squirtle", "Wartortle", "Blastoise", "Caterpie", "Metapod", "Butterfree", "Weedle", "Kakuna", "Beedrill", "Pidgey", "Pidgeotto", "Pidgeot", "Rattata", "Raticate", "Spearow", "Fearow", "Ekans", "Arbok", "Pikachu", "Raichu", "Sandshrew", "Sandslash", "Nidoran♀", "Nidorina", "Nidoqueen", "Nidoran♂", "Nidorino", "Nidoking", "Clefairy", "Clefable", "Vulpix", "Ninetales", "Jigglypuff", "Wigglytuff", "Zubat", "Golbat", "Oddish", "Gloom", "Vileplume", "Paras", "Parasect", "Venonat", "Venomoth", "Diglett", "Dugtrio", "Meowth", "Persian", "Psyduck", "Golduck", "Mankey", "Primeape", "Growlithe", "Arcanine", "Poliwag", "Poliwhirl", "Poliwrath", "Abra", "Kadabra", "Alakazam", "Machop", "Machoke", "Machamp", "Bellsprout", "Weepinbell", "Victreebel", "Tentacool", "Tentacruel", "Geodude", "Graveler", "Golem", "Ponyta", "Rapidash", "Slowpoke", "Slowbro", "Magnemite", "Magneton", "Farfetch'd", "Doduo", "Dodrio", "Seel", "Dewgong", "Grimer", "Muk", "Shellder", "Cloyster", "Gastly", "Haunter", "Gengar", "Onix", "Drowzee", "Hypno", "Krabby", "Kingler", "Voltorb", "Electrode", "Exeggcute", "Exeggutor", "Cubone", "Marowak", "Hitmonlee", "Hitmonchan", "Lickitung", "Koffing", "Weezing", "Rhyhorn", "Rhydon", "Chansey", "Tangela", "Kangaskhan", "Horsea", "Seadra", "Goldeen", "Seaking", "Staryu", "Starmie", "Mr. Mime", "Scyther", "Jynx", "Electabuzz", "Magmar", "Pinsir", "Tauros", "Magikarp", "Gyarados", "Lapras", "Ditto", "Eevee", "Vaporeon", "Jolteon", "Flareon", "Porygon", "Omanyte", "Omastar", "Kabuto", "Kabutops", "Aerodactyl", "Snorlax", "Articuno", "Zapdos", "Moltres", "Dratini", "Dragonair", "Dragonite", "Mewtwo", "Mew", "Chikorita", "Bayleef", "Meganium", "Cyndaquil", "Quilava", "Typhlosion", "Totodile", "Croconaw", "Feraligatr", "Sentret", "Furret", "Hoothoot", "Noctowl", "Ledyba", "Ledian", "Spinarak", "Ariados", "Crobat", "Chinchou", "Lanturn", "Pichu", "Cleffa", "Igglybuff", "Togepi", "Togetic", "Natu", "Xatu", "Mareep", "Flaaffy", "Ampharos", "Bellossom", "Marill", "Azumarill", "Sudowoodo", "Politoed", "Hoppip", "Skiploom", "Jumpluff", "Aipom", "Sunkern", "Sunflora", "Yanma", "Wooper", "Quagsire", "Espeon", "Umbreon", "Murkrow", "Slowking", "Misdreavus", "Unown", "Wobbuffet", "Girafarig", "Pineco", "Forretress", "Dunsparce", "Gligar", "Steelix", "Snubbull", "Granbull", "Qwilfish", "Scizor", "Shuckle", "Heracross", "Sneasel", "Teddiursa", "Ursaring", "Slugma", "Magcargo", "Swinub", "Piloswine", "Corsola", "Remoraid", "Octillery", "Delibird", "Mantine", "Skarmory", "Houndour", "Houndoom", "Kingdra", "Phanpy", "Donphan", "Porygon2", "Stantler", "Smeargle", "Tyrogue", "Hitmontop", "Smoochum", "Elekid", "Magby", "Miltank", "Blissey", "Raikou", "Entei", "Suicune", "Larvitar", "Pupitar", "Tyranitar", "Lugia", "Ho-Oh", "Celebi", "Treecko", "Grovyle", "Sceptile", "Torchic", "Combusken", "Blaziken", "Mudkip", "Marshtomp", "Swampert", "Poochyena", "Mightyena", "Zigzagoon", "Linoone", "Wurmple", "Silcoon", "Beautifly", "Cascoon", "Dustox", "Lotad", "Lombre", "Ludicolo", "Seedot", "Nuzleaf", "Shiftry", "Taillow", "Swellow", "Wingull", "Pelipper", "Ralts", "Kirlia", "Gardevoir", "Surskit", "Masquerain", "Shroomish", "Breloom", "Slakoth", "Vigoroth", "Slaking", "Nincada", "Ninjask", "Shedinja", "Whismur", "Loudred", "Exploud", "Makuhita", "Hariyama", "Azurill", "Nosepass", "Skitty", "Delcatty", "Sableye", "Mawile", "Aron", "Lairon", "Aggron", "Meditite", "Medicham", "Electrike", "Manectric", "Plusle", "Minun", "Volbeat", "Illumise", "Roselia", "Gulpin", "Swalot", "Carvanha", "Sharpedo", "Wailmer", "Wailord", "Numel", "Camerupt", "Torkoal", "Spoink", "Grumpig", "Spinda", "Trapinch", "Vibrava", "Flygon", "Cacnea", "Cacturne", "Swablu", "Altaria", "Zangoose", "Seviper", "Lunatone", "Solrock", "Barboach", "Whiscash", "Corphish", "Crawdaunt", "Baltoy", "Claydol", "Lileep", "Cradily", "Anorith", "Armaldo", "Feebas", "Milotic", "Castform", "Kecleon", "Shuppet", "Banette", "Duskull", "Dusclops", "Tropius", "Chimecho", "Absol", "Wynaut", "Snorunt", "Glalie", "Spheal", "Sealeo", "Walrein", "Clamperl", "Huntail", "Gorebyss", "Relicanth", "Luvdisc", "Bagon", "Shelgon", "Salamence", "Beldum", "Metang", "Metagross", "Regirock", "Regice", "Registeel", "Latias", "Latios", "Kyogre", "Groudon", "Rayquaza", "Jirachi", "Deoxys", "Turtwig", "Grotle", "Torterra", "Chimchar", "Monferno", "Infernape", "Piplup", "Prinplup", "Empoleon", "Starly", "Staravia", "Staraptor", "Bidoof", "Bibarel", "Kricketot", "Kricketune", "Shinx", "Luxio", "Luxray", "Budew", "Roserade", "Cranidos", "Rampardos", "Shieldon", "Bastiodon", "Burmy", "Wormadam", "Mothim", "Combee", "Vespiquen", "Pachirisu", "Buizel", "Floatzel", "Cherubi", "Cherrim", "Shellos", "Gastrodon", "Ambipom", "Drifloon", "Drifblim", "Buneary", "Lopunny", "Mismagius", "Honchkrow", "Glameow", "Purugly", "Chingling", "Stunky", "Skuntank", "Bronzor", "Bronzong", "Bonsly", "Mime Jr.", "Happiny", "Chatot", "Spiritomb", "Gible", "Gabite", "Garchomp", "Munchlax", "Riolu", "Lucario", "Hippopotas", "Hippowdon", "Skorupi", "Drapion", "Croagunk", "Toxicroak", "Carnivine", "Finneon", "Lumineon", "Mantyke", "Snover", "Abomasnow", "Weavile", "Magnezone", "Lickilicky", "Rhyperior", "Tangrowth", "Electivire", "Magmortar", "Togekiss", "Yanmega", "Leafeon", "Glaceon", "Gliscor", "Mamoswine", "Porygon-Z", "Gallade", "Probopass", "Dusknoir", "Froslass", "Rotom", "Uxie", "Mesprit", "Azelf", "Dialga", "Palkia", "Heatran", "Regigigas", "Giratina", "Cresselia", "Phione", "Manaphy", "Darkrai", "Shaymin", "Arceus", "Victini", "Snivy", "Servine", "Serperior", "Tepig", "Pignite", "Emboar", "Oshawott", "Dewott", "Samurott", "Patrat", "Watchog", "Lillipup", "Herdier", "Stoutland", "Purrloin", "Liepard", "Pansage", "Simisage", "Pansear", "Simisear", "Panpour", "Simipour", "Munna", "Musharna", "Pidove", "Tranquill", "Unfezant", "Blitzle", "Zebstrika", "Roggenrola", "Boldore", "Gigalith", "Woobat", "Swoobat", "Drilbur", "Excadrill", "Audino", "Timburr", "Gurdurr", "Conkeldurr", "Tympole", "Palpitoad", "Seismitoad", "Throh", "Sawk", "Sewaddle", "Swadloon", "Leavanny", "Venipede", "Whirlipede", "Scolipede", "Cottonee", "Whimsicott", "Petilil", "Lilligant", "Basculin", "Sandile", "Krokorok", "Krookodile", "Darumaka", "Darmanitan", "Maractus", "Dwebble", "Crustle", "Scraggy", "Scrafty", "Sigilyph", "Yamask", "Cofagrigus", "Tirtouga", "Carracosta", "Archen", "Archeops", "Trubbish", "Garbodor", "Zorua", "Zoroark", "Minccino", "Cinccino", "Gothita", "Gothorita", "Gothitelle", "Solosis", "Duosion", "Reuniclus", "Ducklett", "Swanna", "Vanillite", "Vanillish", "Vanilluxe", "Deerling", "Sawsbuck", "Emolga", "Karrablast", "Escavalier", "Foongus", "Amoonguss", "Frillish", "Jellicent", "Alomomola", "Joltik", "Galvantula", "Ferroseed", "Ferrothorn", "Klink", "Klang", "Klinklang", "Tynamo", "Eelektrik", "Eelektross", "Elgyem", "Beheeyem", "Litwick", "Lampent", "Chandelure", "Axew", "Fraxure", "Haxorus", "Cubchoo", "Beartic", "Cryogonal", "Shelmet", "Accelgor", "Stunfisk", "Mienfoo", "Mienshao", "Druddigon", "Golett", "Golurk", "Pawniard", "Bisharp", "Bouffalant", "Rufflet", "Braviary", "Vullaby", "Mandibuzz", "Heatmor", "Durant", "Deino", "Zweilous", "Hydreigon", "Larvesta", "Volcarona", "Cobalion", "Terrakion", "Virizion", "Tornadus", "Thundurus", "Reshiram", "Zekrom", "Landorus", "Kyurem", "Keldeo", "Meloetta", "Genesect", "Chespin", "Quilladin", "Chesnaught", "Fennekin", "Braixen", "Delphox", "Froakie", "Frogadier", "Greninja", "Bunnelby", "Diggersby", "Fletchling", "Fletchinder", "Talonflame", "Scatterbug", "Spewpa", "Vivillon", "Litleo", "Pyroar", "Flabébé", "Floette", "Florges", "Skiddo", "Gogoat", "Pancham", "Pangoro", "Furfrou", "Espurr", "Meowstic", "Honedge", "Doublade", "Aegislash", "Spritzee", "Aromatisse", "Swirlix", "Slurpuff", "Inkay", "Malamar", "Binacle", "Barbaracle", "Skrelp", "Dragalge", "Clauncher", "Clawitzer", "Helioptile", "Heliolisk", "Tyrunt", "Tyrantrum", "Amaura", "Aurorus", "Sylveon", "Hawlucha", "Dedenne", "Carbink", "Goomy", "Sliggoo", "Goodra", "Klefki", "Phantump", "Trevenant", "Pumpkaboo", "Gourgeist", "Bergmite", "Avalugg", "Noibat", "Noivern", "Xerneas", "Yveltal", "Zygarde", "Diancie", "Hoopa", "Volcanion", "Rowlet", "Dartrix", "Decidueye", "Litten", "Torracat", "Incineroar", "Popplio", "Brionne", "Primarina", "Pikipek", "Trumbeak", "Toucannon", "Yungoos", "Gumshoos", "Grubbin", "Charjabug", "Vikavolt", "Crabrawler", "Crabominable", "Oricorio", "Cutiefly", "Ribombee", "Rockruff", "Lycanroc", "Wishiwashi", "Mareanie", "Toxapex", "Mudbray", "Mudsdale", "Dewpider", "Araquanid", "Fomantis", "Lurantis", "Morelull", "Shiinotic", "Salandit", "Salazzle", "Stufful", "Bewear", "Bounsweet", "Steenee", "Tsareena", "Comfey", "Oranguru", "Passimian", "Wimpod", "Golisopod", "Sandygast", "Palossand", "Pyukumuku", "Type: Null", "Silvally", "Minior", "Komala", "Turtonator", "Togedemaru", "Mimikyu", "Bruxish", "Drampa", "Dhelmise", "Jangmo-o", "Hakamo-o", "Kommo-o", "Tapu Koko", "Tapu Lele", "Tapu Bulu", "Tapu Fini", "Cosmog", "Cosmoem", "Solgaleo", "Lunala", "Nihilego", "Buzzwole", "Pheromosa", "Xurkitree", "Celesteela", "Kartana", "Guzzlord", "Necrozma", "Magearna", "Marshadow", "Poipole", "Naganadel", "Stakataka", "Blacephalon", "Zeraora", "Meltan", "Melmetal", "Grookey", "Thwackey", "Rillaboom", "Scorbunny", "Raboot", "Cinderace", "Sobble", "Drizzile", "Inteleon", "Skwovet", "Greedent", "Rookidee", "Corvisquire", "Corviknight", "Blipbug", "Dottler", "Orbeetle", "Nickit", "Thievul", "Gossifleur", "Eldegoss", "Wooloo", "Dubwool", "Chewtle", "Drednaw", "Yamper", "Boltund", "Rolycoly", "Carkol", "Coalossal", "Applin", "Flapple", "Appletun", "Silicobra", "Sandaconda", "Cramorant", "Arrokuda", "Barraskewda", "Toxel", "Toxtricity", "Sizzlipede", "Centiskorch", "Clobbopus", "Grapploct", "Sinistea", "Polteageist", "Hatenna", "Hattrem", "Hatterene", "Impidimp", "Morgrem", "Grimmsnarl", "Obstagoon", "Perrserker", "Cursola", "Sirfetch'd", "Mr. Rime", "Runerigus", "Milcery", "Alcremie", "Falinks", "Pincurchin", "Snom", "Frosmoth", "Stonjourner", "Eiscue", "Indeedee", "Morpeko", "Cufant", "Copperajah", "Dracozolt", "Arctozolt", "Dracovish", "Arctovish", "Duraludon", "Dreepy", "Drakloak", "Dragapult", "Zacian", "Zamazenta", "Eternatus", "Kubfu", "Urshifu", "Zarude", "Regieleki", "Regidrago", "Glastrier", "Spectrier", "Calyrex", "Wyrdeer", "Kleavor", "Ursaluna", "Basculegion", "Sneasler", "Overqwil", "Enamorus", "Sprigatito", "Floragato", "Meowscarada", "Fuecoco", "Crocalor", "Skeledirge", "Quaxly", "Quaxwell", "Quaquaval", "Lechonk", "Oinkologne", "Tarountula", "Spidops", "Nymble", "Lokix", "Pawmi", "Pawmo", "Pawmot", "Tandemaus", "Maushold", "Fidough", "Dachsbun", "Smoliv", "Dolliv", "Arboliva", "Squawkabilly", "Nacli", "Naclstack", "Garganacl", "Charcadet", "Armarouge", "Ceruledge", "Tadbulb", "Bellibolt", "Wattrel", "Kilowattrel", "Maschiff", "Mabosstiff", "Shroodle", "Grafaiai", "Bramblin", "Brambleghast", "Toedscool", "Toedscruel", "Klawf", "Capsakid", "Scovillain", "Rellor", "Rabsca", "Flittle", "Espathra", "Tinkatink", "Tinkatuff", "Tinkaton", "Wiglett", "Wugtrio", "Bombirdier", "Finizen", "Palafin", "Varoom", "Revavroom", "Cyclizar", "Orthworm", "Glimmet", "Glimmora", "Greavard", "Houndstone", "Flamigo", "Cetoddle", "Cetitan", "Veluza", "Dondozo", "Tatsugiri", "Annihilape", "Clodsire", "Farigiraf", "Dudunsparce", "Kingambit", "Great-Tusk", "Scream-Tail", "Brute-Bonnet", "Flutter-Mane", "Slither-Wing", "Sandy-Shocks", "Iron-Treads", "Iron-Bundle", "Iron-Hands", "Iron-Jugulis", "Iron-Moth", "Iron-Thorns", "Frigibax", "Arctibax", "Baxcalibur", "Gimmighoul", "Gholdengo", "Wo-Chien", "Chien-Pao", "Ting-Lu", "Chi-Yu", "Roaring-Moon", "Iron-Valiant", "Koraidon", "Miraidon", "Walking-Wake", "Iron-Leaves", "Dipplin", "Poltchageist", "Sinistcha", "Okidogi", "Munkidori", "Fezandipiti", "Ogerpon", "Archaludon", "Hydrapple", "Gouging-Fire", "Raging-Bolt", "Iron-Boulder", "Iron-Crown", "Terapagos", "Pecharunt"];
+const GENS = [[1,151],[152,251],[252,386],[387,493],[494,649],[650,721],[722,809],[810,905],[906,1025]];
+const LEGENDARY = new Set([144,145,146,150,151,243,244,245,249,250,251,377,378,379,380,381,382,383,384,385,386,480,481,482,483,484,485,486,487,488,489,490,491,492,493,494,638,639,640,641,642,643,644,645,646,647,648,649,716,717,718,719,720,721,772,773,785,786,787,788,789,790,791,792,800,801,802,807,808,809,888,889,890,891,892,893,894,895,896,897,898,905,1001,1002,1003,1004,1007,1008,1014,1015,1016,1017,1024,1025]);
+const genOf = dex => GENS.findIndex(([a,b]) => dex>=a && dex<=b) + 1;
+
+/* ---------- estado ---------- */
+const LS_KEY = 'triaje-v1', LS_CACHE = 'triaje-cache-v1';
+const defaultState = () => ({
+  copies: [],        // {id,cardId,qty,lang,variant,condition,locationId,page,slot,treatment,note,addedAt,source}
+  locations: [       // binders / carpetas / cajas
+    {id:'loc-binder-pokedex', kind:'binder', name:'Binder Pokédex', color:'#31435c'},
+    {id:'loc-cambios', kind:'carpeta', name:'Carpeta de cambios', color:'#5c4a31'},
+    {id:'loc-bulk', kind:'caja', name:'Caja bulk', color:'#3a3f47'},
+    {id:'loc-hits', kind:'caja', name:'Caja de hits', color:'#4a3131'},
+  ],
+  goals: [],         // {id,type,title,params,manual:[cardId],createdAt}
+  pokedexSlots: {},  // dex -> {cardId, history:[{cardId,from,to}]}
+  purchases: [],     // {id,date,kind:'sellado'|'suelta',label,cost,cardId?}
+  budgets: {monthly:70, quarterly:0, semiannual:0, annual:0},
+  openings: [],      // {id,date,label,cost,cardIds:[],newForGoals,sellableValue}
+  snapshots: [],     // {date,total,topMovers:[{cardId,name,from,to}]}
+  trackers: [],      // {id,cardId,label,targetPrice,createdAt,lastPrice}
+  decks: [],         // {id,name,needs:[{cardId,qty}],createdAt}
+  wishlist: [],      // {cardId,maxPrice}
+  settings: {lang:'es', byokProvider:'gemini', byokKey:'', driveClientId:'', sound:true},
+  meta: {lastPriceCheck:0, lastSnapshot:'', dirty:false, driveFileId:''},
+});
+let S = loadState();
+function loadState(){
+  try{ const raw = localStorage.getItem(LS_KEY); if(raw) return Object.assign(defaultState(), JSON.parse(raw)); }catch(e){}
+  return defaultState();
+}
+function save(){
+  S.meta.dirty = true;
+  try{ localStorage.setItem(LS_KEY, JSON.stringify(S)); }catch(e){ toast('Almacenamiento lleno: exporta una copia'); }
+  renderSyncPill();
+}
+let cache = {};
+try{ cache = JSON.parse(localStorage.getItem(LS_CACHE) || '{}'); }catch(e){ cache = {}; }
+function saveCache(){ try{ localStorage.setItem(LS_CACHE, JSON.stringify(cache)); }catch(e){ cache = {}; } }
+
+/* ---------- API TCGdex ---------- */
+async function api(path, {force=false, ttl=1000*60*60*24*7} = {}){
+  const hit = cache[path];
+  if(!force && hit && Date.now()-hit.t < ttl) return hit.d;
+  const res = await fetch(API + path);
+  if(!res.ok) throw new Error('TCGdex ' + res.status);
+  const d = await res.json();
+  cache[path] = {t: Date.now(), d};
+  saveCache();
+  return d;
+}
+const getSeries = () => api('/series');
+const getSets = () => api('/sets');
+const getSet = id => api('/sets/' + encodeURIComponent(id));
+const getCard = (id, force=false) => api('/cards/' + encodeURIComponent(id), {force, ttl:1000*60*60*12});
+async function searchCards(q){
+  q = q.trim(); if(!q) return [];
+  return api('/cards?name=' + encodeURIComponent(q), {ttl:1000*60*60*24});
+}
+const imgUrl = (card, q='low') => card && card.image ? card.image + '/' + q + '.webp' : '';
+
+/* precio Cardmarket de una carta (trend; holo si variante holo/reverse) */
+function cardPrice(card, variant){
+  const cm = card && card.pricing && card.pricing.cardmarket;
+  if(!cm) return null;
+  const holo = variant === 'holo' || variant === 'reverse';
+  const trend = holo && cm['trend-holo'] ? cm['trend-holo'] : cm.trend;
+  const avg30 = holo && cm['avg30-holo'] ? cm['avg30-holo'] : cm.avg30;
+  if(trend == null && avg30 == null) return null;
+  return {trend, avg30, low: cm.low, updated: cm.updated, idProduct: cm.idProduct};
+}
+function priceOf(cardId, variant){
+  const c = cache['/cards/' + cardId];
+  if(!c) return null;
+  const p = cardPrice(c.d, variant);
+  return p ? (p.trend ?? p.avg30) : null;
+}
+function cardmarketUrl(card){
+  const cm = card && card.pricing && card.pricing.cardmarket;
+  const q = encodeURIComponent((card ? card.name : '') + ' ' + (card && card.set ? card.set.name : ''));
+  return 'https://www.cardmarket.com/es/Pokemon/Products/Search?searchString=' + q + (cm && cm.idProduct ? '&idProduct=' + cm.idProduct : '');
+}
+
+/* ---------- colección: helpers ---------- */
+const copiesOf = cardId => S.copies.filter(c => c.cardId === cardId);
+const qtyOf = cardId => copiesOf(cardId).reduce((a,c) => a + c.qty, 0);
+const ownedCardIds = () => [...new Set(S.copies.map(c => c.cardId))];
+function dexOfCard(card){
+  if(!card) return null;
+  if(Array.isArray(card.dexId) && card.dexId.length) return card.dexId[0];
+  const base = norm(card.name).replace(/\s+(ex|v|vmax|vstar|gx|mega-?|de\s.+)$/,'').replace(/^mega-/,'').trim();
+  const i = SPECIES.findIndex(n => norm(n) === base || norm(card.name).startsWith(norm(n)));
+  return i >= 0 ? i+1 : null;
+}
+function collectionValue(){
+  let total = 0, priced = 0, unpriced = 0;
+  for(const c of S.copies){
+    const p = priceOf(c.cardId, c.variant);
+    if(p == null) unpriced += c.qty; else { total += p * c.qty; priced += c.qty; }
+  }
+  return {total, priced, unpriced};
+}
+function addCopy(cardId, opts={}){
+  const ex = S.copies.find(c => c.cardId===cardId && c.variant===(opts.variant||'normal') && c.lang===(opts.lang||S.settings.lang) && c.locationId===(opts.locationId||null));
+  if(ex && !opts.forceNew){ ex.qty += (opts.qty||1); save(); return ex; }
+  const copy = {id:uid(), cardId, qty:opts.qty||1, lang:opts.lang||S.settings.lang, variant:opts.variant||'normal',
+    condition:opts.condition||'NM', locationId:opts.locationId||null, page:opts.page||null, slot:opts.slot||null,
+    treatment:opts.treatment||null, note:'', addedAt:today(), source:opts.source||'manual'};
+  S.copies.push(copy); save(); return copy;
+}
+
+/* ---------- tratamiento (cascada de la especificación) ---------- */
+function suggestTreatment(card, {isNew=true, inGoal=false} = {}){
+  const p = cardPrice(card);
+  const price = p ? (p.trend ?? p.avg30 ?? 0) : 0;
+  const rarity = norm(card && card.rarity);
+  const special = /holo|ilustracion|ultra|secreta|hiper|mega|rara/.test(rarity) && rarity !== 'comun';
+  if(price >= 35) return {code:'toploader', label:'Penny sleeve + toploader', why:'Vale ' + eur(price) + ': a proteger. Nunca toploader sin sleeve.'};
+  if(inGoal || isNew){
+    if(price >= 3 || special) return {code:'binder-sleeve', label:'Sleeve + bolsillo de binder', why:'Es de objetivo y merece funda.'};
+    return {code:'binder', label:'Directa al bolsillo de binder', why:'Común de objetivo: sin gastar funda.'};
+  }
+  if(price >= 10) return {code:'venta', label:'Sleeve individual → carpeta de cambios', why:'Repetida vendible (' + eur(price) + ').'};
+  if(price >= 1.5) return {code:'hits', label:'Sleeve individual → caja de hits', why:'Hit menor repetido.'};
+  if(special) return {code:'sandwich', label:'Sleeve compartido → caja bulk holo', why:'Holo barata: sandwich anti-combadura.'};
+  return {code:'bulk', label:'A pelo → caja bulk', why:'Común repetida sin valor de venta suelto.'};
+}
+function gradingAdvice(card, lang){
+  const p = cardPrice(card); const price = p ? (p.trend ?? 0) : 0;
+  const threshold = (lang || S.settings.lang) === 'es' ? 120 : 80;
+  if(price >= threshold) return 'Candidata a gradear solo si el centrado es 55/45 o mejor. En español la liquidez gradeada es baja: míralo en la lupa antes.';
+  return 'No compensa gradear por dinero (raw ' + eur(price) + '). Si es sentimental, One-Touch UV de ~3,50 € y a la estantería.';
+}
+
+/* ---------- sonidos originales (Web Audio, sin audios de Pokémon) ---------- */
+let audioCtx = null;
+function ac(){ if(!audioCtx) audioCtx = new (window.AudioContext||window.webkitAudioContext)(); if(audioCtx.state==='suspended') audioCtx.resume(); return audioCtx; }
+function noiseBurst(dur, filterFreq, gain){
+  const ctx = ac(), buf = ctx.createBuffer(1, ctx.sampleRate*dur, ctx.sampleRate), d = buf.getChannelData(0);
+  for(let i=0;i<d.length;i++) d[i] = (Math.random()*2-1) * (1 - i/d.length);
+  const src = ctx.createBufferSource(); src.buffer = buf;
+  const f = ctx.createBiquadFilter(); f.type='bandpass'; f.frequency.value = filterFreq;
+  const g = ctx.createGain(); g.gain.value = gain;
+  src.connect(f).connect(g).connect(ctx.destination); src.start();
+}
+function tone(freq, t0, dur, type='sine', gain=.18){
+  const ctx = ac(), o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0, ctx.currentTime + t0);
+  g.gain.linearRampToValueAtTime(gain, ctx.currentTime + t0 + .015);
+  g.gain.exponentialRampToValueAtTime(.0001, ctx.currentTime + t0 + dur);
+  o.connect(g).connect(ctx.destination); o.start(ctx.currentTime + t0); o.stop(ctx.currentTime + t0 + dur + .05);
+}
+function playTriage(kind){
+  if(!S.settings.sound) return;
+  try{
+    if(kind === 'new'){ noiseBurst(.18, 3200, .25); tone(660, .05, .35); tone(990, .14, .45); navigator.vibrate && navigator.vibrate([15,40,30]); }
+    else if(kind === 'hit'){ noiseBurst(.07, 5200, .3); [880,1174,1568].forEach((f,i)=>tone(f, i*.07, .4, 'triangle', .16)); navigator.vibrate && navigator.vibrate(90); }
+    else { noiseBurst(.12, 300, .35); navigator.vibrate && navigator.vibrate(12); }
+  }catch(e){}
+}
+function playPlastic(){ if(!S.settings.sound) return; try{ noiseBurst(.14, 1800, .12); }catch(e){} }
+
+/* ---------- UI base ---------- */
+const view = $('#view');
+let route = {name:'home', params:{}};
+function toast(msg, ms=3200){
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(t._h); t._h = setTimeout(()=> t.hidden = true, ms);
+}
+function openSheet(html){
+  $('#sheet').innerHTML = html; $('#sheet').hidden = false; $('#sheet-backdrop').hidden = false;
+  $('#sheet').scrollTop = 0;
+}
+function closeSheet(){ $('#sheet').hidden = true; $('#sheet-backdrop').hidden = true; stopCamera(); }
+$('#sheet-backdrop').addEventListener('click', closeSheet);
+function renderSyncPill(){
+  const pill = $('#sync-pill');
+  if(!S.settings.driveClientId){ pill.textContent = 'solo local'; pill.className = 'sync-pill'; return; }
+  if(S.meta.dirty){ pill.textContent = 'copia pendiente'; pill.className = 'sync-pill dirty'; }
+  else { pill.textContent = 'Drive al día'; pill.className = 'sync-pill ok'; }
+}
+const ICONS = {
+  home:'<path d="M4 20h16M6 20V9l6-5 6 5v11"/><rect x="10" y="13" width="4" height="6"/>',
+  explore:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/>',
+  binder:'<rect x="6" y="3" width="13" height="18" rx="2"/><path d="M10 3v18"/><circle cx="13" cy="8" r=".6"/><circle cx="13" cy="12" r=".6"/><circle cx="13" cy="16" r=".6"/>',
+  goals:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/>',
+  scan:'<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M4 12h16"/>',
+  budget:'<path d="M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21z"/><path d="M9 8h6M9 12h6"/>',
+  trade:'<path d="M4 8h13l-3-3M20 16H7l3 3"/>',
+  loupe:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M8 10.5h5M10.5 8v5"/>',
+  settings:'<circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>',
+};
+function renderTabbar(){
+  const tabs = [['home','Tapete'],['explore','Explorar'],['goals','Objetivos'],['scan','Escanear'],['binders','Binders'],['budget','Presupuesto'],['more','Más']];
+  $('#tabbar').innerHTML = tabs.map(([name,label]) =>
+    name === 'scan'
+      ? `<button class="scan-fab ${route.name==='scan'?'active':''}" data-go="scan"><span class="fab"><svg viewBox="0 0 24 24">${ICONS.scan}</svg></span>${label}</button>`
+      : `<button class="${route.name===name?'active':''}" data-go="${name}"><svg viewBox="0 0 24 24">${ICONS[name==='binders'?'binder':name==='more'?'settings':name]||ICONS.home}</svg>${label}</button>`
+  ).join('');
+  $$('#tabbar [data-go]').forEach(b => b.addEventListener('click', () => go(b.dataset.go)));
+}
+function go(name, params={}){
+  stopCamera();
+  route = {name, params};
+  renderTabbar();
+  const fn = VIEWS[name] || VIEWS.home;
+  view.innerHTML = '<p class="muted">Cargando…</p>';
+  Promise.resolve(fn(params)).catch(err => {
+    view.innerHTML = `<div class="empty-note">Algo falló: ${esc(err.message)}<br><button class="btn ghost small" onclick="location.reload()">Recargar</button></div>`;
+  });
+  window.scrollTo(0,0);
+}
+function cardTile(card, {missing=false} = {}){
+  const owned = qtyOf(card.id);
+  const p = priceOf(card.id);
+  return `<button class="ccard ${missing && !owned ? 'missing':''}" data-card="${esc(card.id)}">
+    ${owned ? `<span class="owned-badge">×${owned}</span>` : ''}
+    ${card.image ? `<img loading="lazy" src="${imgUrl(card)}" alt="${esc(card.name)}">` : `<div class="noimg">${esc(card.name)}<br><span class="tiny">sin imagen</span></div>`}
+    <div class="meta"><b>${esc(card.name)}</b><span class="muted">${esc(card.localId||'')}</span>
+    ${p!=null ? ` · <span class="price">~${eur(p)}</span>` : ''}</div></button>`;
+}
+function bindCardTiles(root=document){
+  $$('[data-card]', root).forEach(el => el.addEventListener('click', () => openCardDetail(el.dataset.card)));
+}
+const FOOTER = `<p class="footer-note">Triaje es una herramienta de coleccionista sin afiliación con Nintendo, Creatures Inc., GAME FREAK ni The Pokémon Company. Pokémon y los nombres de las cartas son marcas de sus propietarios. Catálogo e imágenes vía TCGdex; precios de referencia Cardmarket (snapshot diario, no por idioma ni estado de tu copia).</p>`;
+
+/* ---------- boletín / KPIs / trackers (pull-on-open) ---------- */
+async function refreshOwnedPrices(){
+  const ids = ownedCardIds();
+  const hits = ids.filter(id => (priceOf(id) ?? 0) > 2);
+  const rest = ids.filter(id => !hits.includes(id));
+  for(const id of [...hits, ...rest].slice(0, 120)){
+    try{ await getCard(id, true); }catch(e){}
+  }
+}
+function weeklySnapshotIfDue(){
+  const last = S.snapshots[S.snapshots.length-1];
+  const weekAgo = Date.now() - 7*24*3600*1000;
+  if(last && new Date(last.date).getTime() > weekAgo) return null;
+  const {total} = collectionValue();
+  const movers = [];
+  if(last && last.prices){
+    for(const [cardId, from] of Object.entries(last.prices)){
+      const to = priceOf(cardId);
+      if(to != null && from > 0 && Math.abs(to-from) >= 1) movers.push({cardId, from, to});
+    }
+    movers.sort((a,b) => Math.abs(b.to-b.from) - Math.abs(a.to-a.from));
+  }
+  const prices = {};
+  for(const id of ownedCardIds()){ const p = priceOf(id); if(p != null) prices[id] = p; }
+  const snap = {date: today(), total, prices, topMovers: movers.slice(0,5)};
+  S.snapshots.push(snap); save();
+  return {snap, prev: last || null};
+}
+function alertsOnOpen(){
+  const notes = [];
+  for(const t of S.trackers){
+    const p = priceOf(t.cardId);
+    if(p != null && p <= t.targetPrice) notes.push({kind:'tracker', text:`${t.label} está a ~${eur(p)} (tu objetivo: ${eur(t.targetPrice)}).`});
+  }
+  const last = S.snapshots[S.snapshots.length-1];
+  if(last && last.prices){
+    const cambios = new Set(S.copies.filter(c => c.locationId === 'loc-cambios').map(c => c.cardId));
+    for(const id of cambios){
+      const from = last.prices[id], to = priceOf(id);
+      if(from && to && to > from*1.3 && to-from > 5){
+        const c = cache['/cards/'+id];
+        notes.push({kind:'mover', text:`${c ? c.d.name : id} subió de ${eur(from)} a ~${eur(to)} esta semana. Está en tu carpeta de cambios.`});
+      }
+    }
+  }
+  return notes;
+}
+
+/* ---------- VISTA: tapete (home) ---------- */
+async function viewHome(){
+  const {total, priced, unpriced} = collectionValue();
+  const notes = alertsOnOpen();
+  const lastSnap = S.snapshots[S.snapshots.length-1];
+  const prevSnap = S.snapshots[S.snapshots.length-2];
+  const delta = lastSnap && prevSnap ? lastSnap.total - prevSnap.total : null;
+  const monthSpend = spendInPeriod('monthly');
+  const binders = S.locations.filter(l => l.kind !== 'caja');
+  const boxes = S.locations.filter(l => l.kind === 'caja');
+  const trayCount = S.copies.filter(c => !c.locationId).reduce((a,c)=>a+c.qty,0);
+  let novedades = '';
+  try{
+    const sets = await getSets();
+    const recent = [...sets].slice(-6).reverse();
+    novedades = `<h2>Novedades</h2><div class="list">${recent.map(s =>
+      `<button class="list-item" data-set="${esc(s.id)}">${s.logo?`<img src="${esc(s.logo)}/low.webp" alt="" style="width:64px">`:''}
+       <span class="grow"><b>${esc(s.name)}</b><br><span class="muted small">${s.cardCount.total} cartas</span></span></button>`).join('')}</div>`;
+  }catch(e){ novedades = '<p class="muted small">Sin conexión: novedades no disponibles.</p>'; }
+
+  view.innerHTML = `
+    <span class="dymo amber">Tu mesa</span>
+    <h1>Tapete del coleccionista</h1>
+    ${notes.map(n => `<div class="sticky" style="margin:10px 0"><strong>Nota en el tapete</strong>${esc(n.text)}</div>`).join('')}
+    <div class="grid2">
+      <div class="obj"><span class="dymo">Colección</span>
+        <div class="kpi-num">~${eur(total)}</div>
+        <div class="small muted">${priced} cartas con precio${unpriced?` · ${unpriced} sin precio`:''}
+        ${delta!=null?`<br>Semana: <span class="${delta>=0?'up':'down'}">${delta>=0?'+':''}${eur(delta)}</span>`:''}</div></div>
+      <button class="obj" data-go="budget"><span class="dymo">Presupuesto del mes</span>
+        <div class="kpi-num">${eur(monthSpend)} <span class="small muted">/ ${eur(S.budgets.monthly)}</span></div>
+        <div class="bar ${monthSpend>S.budgets.monthly?'over':''}"><i style="width:${Math.min(100, S.budgets.monthly? monthSpend/S.budgets.monthly*100:0)}%"></i></div>
+        <div class="small muted" style="margin-top:6px">${monthSpend>S.budgets.monthly?'Te has pasado. Freno.':'Te quedan ' + eur(S.budgets.monthly-monthSpend)}</div></button>
+    </div>
+    <h2>Sobre el tapete</h2>
+    <div class="grid2">
+      ${binders.map(l => `<button class="obj binder-obj" data-loc="${esc(l.id)}" style="background:linear-gradient(160deg,${esc(l.color)},#1d232c)">
+        <span class="dymo">${esc(l.name)}</span>
+        <div class="small muted" style="margin-top:8px">${S.copies.filter(c=>c.locationId===l.id).reduce((a,c)=>a+c.qty,0)} cartas · ${esc(l.kind)}</div></button>`).join('')}
+      ${boxes.map(l => `<button class="obj bulk-box" data-loc="${esc(l.id)}">
+        <span class="dymo">${esc(l.name)}</span>
+        <div class="small muted" style="margin-top:8px">${S.copies.filter(c=>c.locationId===l.id).reduce((a,c)=>a+c.qty,0)} cartas · caja</div></button>`).join('')}
+      <button class="obj tray" data-go="tray"><span class="dymo amber">Bandeja de triaje</span>
+        <div class="small muted" style="margin-top:8px">${trayCount} cartas sin archivar</div></button>
+      <button class="obj" data-go="scan"><span class="dymo green">Mesa de luz</span>
+        <div class="small muted" style="margin-top:8px">Abrir sobres escaneando carta a carta</div></button>
+    </div>
+    <h2>Objetivos en marcha</h2>
+    ${S.goals.length ? `<div class="list">${S.goals.slice(0,4).map(g => goalRow(g)).join('')}</div>`
+      : '<div class="empty-note">Sin objetivos todavía.<br><button class="btn small" data-go="goals" style="margin-top:8px">Crear el primero</button></div>'}
+    ${novedades}
+    ${FOOTER}`;
+  $$('[data-go]', view).forEach(b => b.addEventListener('click', () => go(b.dataset.go)));
+  $$('[data-loc]', view).forEach(b => b.addEventListener('click', () => go('binder', {locId:b.dataset.loc})));
+  $$('[data-set]', view).forEach(b => b.addEventListener('click', () => go('set', {setId:b.dataset.set})));
+  $$('[data-goal]', view).forEach(b => b.addEventListener('click', () => go('goal', {goalId:b.dataset.goal})));
+  // pull-on-open: refresco diario + snapshot semanal, sin bloquear
+  if(Date.now() - (S.meta.lastPriceCheck||0) > 24*3600*1000 && ownedCardIds().length){
+    S.meta.lastPriceCheck = Date.now(); save();
+    refreshOwnedPrices().then(() => { weeklySnapshotIfDue(); if(route.name==='home') viewHome(); });
+  } else weeklySnapshotIfDue();
+}
+function goalRow(g){
+  const p = goalProgressCache(g);
+  return `<button class="list-item" data-goal="${esc(g.id)}"><span class="grow"><b>${esc(g.title)}</b>
+    <span class="bar" style="display:block;margin-top:6px"><i style="width:${p.total? Math.round(p.have/p.total*100):0}%"></i></span></span>
+    <span class="muted small">${p.have}/${p.total||'?'}</span></button>`;
+}
+const goalProgressMemo = {};
+function goalProgressCache(g){ return goalProgressMemo[g.id] || {have:0,total:0}; }
+
+/* ---------- VISTA: explorar ---------- */
+async function viewExplore(params={}){
+  const series = await getSeries().catch(()=>[]);
+  view.innerHTML = `
+    <span class="dymo">Catálogo</span><h1>Explorar cartas</h1>
+    <div class="searchbar"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg>
+      <input id="q" type="search" placeholder="Nombre, Pokémon o ilustrador…" value="${esc(params.q||'')}" autocomplete="off"></div>
+    <div class="chips" id="mode-chips">
+      <button class="chip on" data-mode="name">Por nombre</button>
+      <button class="chip" data-mode="illustrator">Por ilustrador</button>
+      <button class="chip" data-mode="owned">Mi colección</button>
+    </div>
+    <div id="results"></div>
+    <h2>Eras</h2>
+    <div class="list">${series.filter(s=>s.id!=='tcgp').map(s =>
+      `<button class="list-item" data-serie="${esc(s.id)}"><span class="grow"><b>${esc(s.name)}</b></span><span class="muted">›</span></button>`).join('')}</div>
+    ${FOOTER}`;
+  let mode = 'name';
+  const results = $('#results');
+  async function run(){
+    const q = $('#q').value.trim();
+    if(mode === 'owned'){
+      const ids = ownedCardIds();
+      if(!ids.length){ results.innerHTML = '<div class="empty-note">Aún no tienes cartas marcadas.</div>'; return; }
+      const cards = [];
+      for(const id of ids){ try{ cards.push(await getCard(id)); }catch(e){} }
+      const f = norm(q);
+      const shown = cards.filter(c => !f || norm(c.name).includes(f) || norm(c.rarity).includes(f) || norm(c.set && c.set.name).includes(f));
+      results.innerHTML = `<p class="muted small">${shown.length} cartas distintas · clasifica tocando una carta</p>
+        <div class="cardgrid">${shown.map(c=>cardTile(c)).join('')}</div>`;
+      bindCardTiles(results); return;
+    }
+    if(q.length < 2){ results.innerHTML = '<p class="muted small">Escribe al menos 2 letras.</p>'; return; }
+    results.innerHTML = '<p class="muted">Buscando…</p>';
+    try{
+      const list = mode === 'illustrator'
+        ? await api('/cards?illustrator=' + encodeURIComponent(q), {ttl:86400000})
+        : await searchCards(q);
+      const shown = list.slice(0, 60);
+      results.innerHTML = `<p class="muted small">${list.length} resultados${list.length>60?' (primeros 60)':''}</p>
+        <div class="cardgrid">${shown.map(c=>cardTile(c)).join('')}</div>`;
+      bindCardTiles(results);
+    }catch(e){ results.innerHTML = '<div class="empty-note">Sin conexión con TCGdex.</div>'; }
+  }
+  let deb;
+  $('#q').addEventListener('input', () => { clearTimeout(deb); deb = setTimeout(run, 350); });
+  $$('#mode-chips .chip').forEach(ch => ch.addEventListener('click', () => {
+    $$('#mode-chips .chip').forEach(x=>x.classList.remove('on')); ch.classList.add('on'); mode = ch.dataset.mode; run();
+  }));
+  $$('[data-serie]', view).forEach(b => b.addEventListener('click', () => go('serie', {serieId:b.dataset.serie})));
+  if(params.q) run();
+}
+async function viewSerie({serieId}){
+  const serie = await api('/series/' + encodeURIComponent(serieId));
+  view.innerHTML = `<button class="btn ghost small" data-back>← Eras</button>
+    <h1>${esc(serie.name)}</h1>
+    <div class="list">${(serie.sets||[]).map(s => `<button class="list-item" data-set="${esc(s.id)}">
+      ${s.logo?`<img src="${esc(s.logo)}/low.webp" alt="" style="width:64px">`:''}
+      <span class="grow"><b>${esc(s.name)}</b><br><span class="muted small">${s.cardCount.total} cartas · ${s.cardCount.official} oficiales</span></span></button>`).join('')}</div>${FOOTER}`;
+  $('[data-back]').addEventListener('click', () => go('explore'));
+  $$('[data-set]', view).forEach(b => b.addEventListener('click', () => go('set', {setId:b.dataset.set})));
+}
+async function viewSet({setId}){
+  const set = await getSet(setId);
+  const owned = set.cards.filter(c => qtyOf(c.id) > 0).length;
+  view.innerHTML = `<button class="btn ghost small" data-back>← Volver</button>
+    <span class="dymo" style="margin-left:8px">${esc(set.abbreviation && set.abbreviation.official || set.id)}</span>
+    <h1>${esc(set.name)}</h1>
+    <p class="muted small">${esc(set.serie.name)} · ${esc(set.releaseDate||'')} · tienes ${owned}/${set.cards.length}</p>
+    <div class="bar"><i style="width:${set.cards.length? owned/set.cards.length*100:0}%"></i></div>
+    <div class="row wrap" style="margin:12px 0">
+      <button class="btn small" id="goal-set">Objetivo: esta expansión</button>
+      <button class="btn ghost small" id="prices-set">Cargar precios</button>
+    </div>
+    <div class="chips" id="set-filter">
+      <button class="chip on" data-f="all">Todas</button><button class="chip" data-f="owned">Tengo</button><button class="chip" data-f="missing">Me faltan</button>
+    </div>
+    <div id="set-cards" class="cardgrid">${set.cards.map(c=>cardTile(c,{missing:true})).join('')}</div>${FOOTER}`;
+  bindCardTiles(view);
+  $('[data-back]').addEventListener('click', () => history.length>1 ? go('explore') : go('home'));
+  $$('#set-filter .chip').forEach(ch => ch.addEventListener('click', () => {
+    $$('#set-filter .chip').forEach(x=>x.classList.remove('on')); ch.classList.add('on');
+    const f = ch.dataset.f;
+    const cards = set.cards.filter(c => f==='all' || (f==='owned' ? qtyOf(c.id)>0 : qtyOf(c.id)===0));
+    $('#set-cards').innerHTML = cards.map(c=>cardTile(c,{missing:true})).join('') || '<p class="muted">Nada aquí.</p>';
+    bindCardTiles(view);
+  }));
+  $('#goal-set').addEventListener('click', () => {
+    S.goals.push({id:uid(), type:'set', title:'Expansión: ' + set.name, params:{setId:set.id, mode:'standard'}, manual:[], createdAt:today()});
+    save(); toast('Objetivo creado'); go('goals');
+  });
+  $('#prices-set').addEventListener('click', async ev => {
+    ev.target.disabled = true; ev.target.textContent = 'Cargando precios…';
+    for(const c of set.cards){ try{ await getCard(c.id); }catch(e){} }
+    go('set', {setId});
+  });
+}
+
+/* ---------- detalle de carta ---------- */
+async function openCardDetail(cardId){
+  openSheet('<p class="muted">Sacando la carta del bolsillo…</p>');
+  let card;
+  try{ card = await getCard(cardId, true); }catch(e){ try{ card = await getCard(cardId); }catch(e2){ openSheet('<div class="empty-note">Sin conexión y sin caché de esta carta.</div>'); return; } }
+  const p = cardPrice(card);
+  const copies = copiesOf(cardId);
+  const inGoal = S.goals.some(g => goalContainsCard(g, card));
+  const treat = suggestTreatment(card, {isNew: copies.length===0, inGoal});
+  const dex = dexOfCard(card);
+  openSheet(`
+    <div class="sheet-head"><span class="dymo">${esc(card.set.name)} · ${esc(card.localId)}</span>
+      <button class="btn ghost small" id="sheet-close">Cerrar</button></div>
+    <div class="tilt-wrap"><div class="tilt ${copies.some(c=>c.treatment==='toploader')?'toploader':''}" id="tilt">
+      ${card.image?`<img src="${imgUrl(card,'high')}" alt="${esc(card.name)}">`:'<div class="noimg" style="height:100%;display:flex;align-items:center;justify-content:center">Sin imagen</div>'}
+      <div class="holo"></div><div class="glare"></div></div></div>
+    <p class="tiny muted" style="text-align:center">Mueve el dedo sobre la carta: el brillo sigue tu mano.</p>
+    <h2 style="margin-top:4px">${esc(card.name)}</h2>
+    <p class="small muted">${esc(card.rarity||'')} · ${esc(card.category||'')}${dex?` · Pokédex #${dex} (Gen ${genOf(dex)})`:''}
+      ${card.illustrator?` · Ilustración: ${esc(card.illustrator)}`:''}${card.regulationMark?` · Marca ${esc(card.regulationMark)}`:''}</p>
+    <div class="obj" style="margin:10px 0">
+      ${p ? `<div class="row"><span class="grow"><span class="dymo amber">Ref. EU Trend</span>
+        <div class="kpi-num">~${eur(p.trend ?? p.avg30)}</div>
+        <div class="small muted">Media 30 días ${eur(p.avg30)} · desde ${eur(p.low)} · actualizado ${esc((p.updated||'').slice(0,10))}</div></span></div>
+        <p class="tiny muted">Precio Cardmarket de referencia europea, no por idioma ni estado de tu copia.</p>
+        <a class="btn ghost small" href="${cardmarketUrl(card)}" target="_blank" rel="noopener">Ver en Cardmarket (filtrar idioma/estado al vender)</a>`
+      : '<p class="muted">Sin precio Cardmarket en TCGdex para esta carta.</p>'}
+    </div>
+    <div class="obj" style="margin:10px 0"><span class="dymo green">Tratamiento sugerido</span>
+      <p style="margin:8px 0 2px"><b>${esc(treat.label)}</b></p><p class="small muted" style="margin:0">${esc(treat.why)}</p>
+      <p class="small muted">${esc(gradingAdvice(card))}</p></div>
+    <h3>Tu copia</h3>
+    ${copies.length ? copies.map(c => copyRow(c, card)).join('') : '<p class="muted small">No la tienes marcada.</p>'}
+    <div class="grid2" style="margin-top:10px">
+      <div><label>Variante</label><select id="add-variant">
+        <option value="normal">Normal</option><option value="holo">Holo</option><option value="reverse">Reverse holo</option></select></div>
+      <div><label>Idioma</label><select id="add-lang">
+        ${['es','en','ja','fr','de','it','pt'].map(l=>`<option value="${l}" ${l===S.settings.lang?'selected':''}>${l.toUpperCase()}</option>`).join('')}</select></div>
+      <div><label>Estado</label><select id="add-cond">${['MT','NM','EX','GD','LP','PL','PO'].map(c=>`<option ${c==='NM'?'selected':''}>${c}</option>`).join('')}</select></div>
+      <div><label>Guardar en</label><select id="add-loc"><option value="">Bandeja de triaje</option>
+        ${S.locations.map(l=>`<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('')}</select></div>
+    </div>
+    <div class="row wrap" style="margin-top:14px">
+      <button class="btn grow" id="add-copy">Añadir a mi colección</button>
+      <button class="btn ghost" id="wish">Objetivo de compra</button>
+      <button class="btn ghost" id="track">Tracker de precio</button>
+      <button class="btn ghost" id="loupe-btn">Lupa de centrado</button>
+    </div>`);
+  $('#sheet-close').addEventListener('click', closeSheet);
+  initTilt($('#tilt'));
+  $('#add-copy').addEventListener('click', () => {
+    addCopy(cardId, {variant:$('#add-variant').value, lang:$('#add-lang').value, condition:$('#add-cond').value,
+      locationId:$('#add-loc').value || null, treatment:treat.code});
+    playTriage(copies.length ? 'bulk' : 'new');
+    toast('Carta archivada'); openCardDetail(cardId);
+  });
+  $('#wish').addEventListener('click', () => {
+    const max = prompt('Precio máximo que pagarías (€):', p ? String(Math.round((p.trend||10)*0.9)) : '10');
+    if(max == null) return;
+    S.wishlist.push({cardId, maxPrice:Number(max)||0});
+    S.trackers.push({id:uid(), cardId, label:card.name, targetPrice:Number(max)||0, createdAt:today()});
+    save(); toast('En tu lista de compra con tracker');
+  });
+  $('#track').addEventListener('click', () => {
+    const target = prompt('Avísame al abrir la app si baja a (€):', p ? String(Math.round((p.trend||10)*0.85)) : '10');
+    if(target == null) return;
+    S.trackers.push({id:uid(), cardId, label:card.name, targetPrice:Number(target)||0, createdAt:today()});
+    save(); toast('Tracker creado');
+  });
+  $('#loupe-btn').addEventListener('click', () => { closeSheet(); go('loupe', {cardId}); });
+  bindCopyRows(card);
+}
+function copyRow(c, card){
+  const loc = S.locations.find(l => l.id === c.locationId);
+  return `<div class="list-item" data-copy="${esc(c.id)}"><span class="grow">
+    <b>×${c.qty}</b> · ${esc(c.variant)} · ${esc(c.lang.toUpperCase())} · ${esc(c.condition)}
+    <br><span class="muted small">${loc ? esc(loc.name) + (c.page?` · pág. ${c.page}`:'') + (c.slot?` · hueco ${c.slot}`:'') : 'Bandeja de triaje'}
+    ${c.treatment?` · ${esc(c.treatment)}`:''}</span></span>
+    <button class="btn ghost small" data-dec>−</button><button class="btn ghost small" data-inc>+</button>
+    <button class="btn ghost small" data-move>Mover</button></div>`;
+}
+function bindCopyRows(card){
+  $$('[data-copy]').forEach(row => {
+    const copy = S.copies.find(c => c.id === row.dataset.copy); if(!copy) return;
+    row.querySelector('[data-inc]').addEventListener('click', () => { copy.qty++; save(); openCardDetail(card.id); });
+    row.querySelector('[data-dec]').addEventListener('click', () => {
+      copy.qty--; if(copy.qty<=0) S.copies = S.copies.filter(c=>c.id!==copy.id);
+      save(); openCardDetail(card.id);
+    });
+    row.querySelector('[data-move]').addEventListener('click', () => moveCopySheet(copy, card));
+  });
+}
+function moveCopySheet(copy, card){
+  openSheet(`<div class="sheet-head"><span class="dymo">Mover copia</span><button class="btn ghost small" onclick="document.querySelector('#sheet-backdrop').click()">Cerrar</button></div>
+    <p class="small muted">${esc(card.name)} ×${copy.qty}</p>
+    <label>Destino</label><select id="mv-loc"><option value="">Bandeja de triaje</option>
+      ${S.locations.map(l=>`<option value="${esc(l.id)}" ${l.id===copy.locationId?'selected':''}>${esc(l.name)} (${esc(l.kind)})</option>`).join('')}</select>
+    <div class="grid2"><div><label>Página / fila</label><input id="mv-page" type="number" min="1" value="${copy.page||''}"></div>
+    <div><label>Hueco (1-9)</label><input id="mv-slot" type="number" min="1" max="9" value="${copy.slot||''}"></div></div>
+    <label>Tratamiento</label><select id="mv-treat">
+      ${['binder','binder-sleeve','toploader','venta','hits','sandwich','bulk','gradear','onetouch'].map(t=>`<option value="${t}" ${t===copy.treatment?'selected':''}>${t}</option>`).join('')}</select>
+    <button class="btn grow" id="mv-save" style="margin-top:14px;width:100%">Guardar ubicación</button>`);
+  $('#mv-save').addEventListener('click', () => {
+    copy.locationId = $('#mv-loc').value || null;
+    copy.page = Number($('#mv-page').value) || null;
+    copy.slot = Number($('#mv-slot').value) || null;
+    copy.treatment = $('#mv-treat').value;
+    save(); toast('Ubicación guardada'); openCardDetail(card.id);
+  });
+}
+function initTilt(el){
+  if(!el) return;
+  const set = (x,y) => {
+    el.style.transform = `rotateY(${(x-.5)*26}deg) rotateX(${(.5-y)*22}deg)`;
+    el.style.setProperty('--hx', (x*100)+'%'); el.style.setProperty('--hy', (y*100)+'%');
+  };
+  const onMove = e => {
+    const r = el.getBoundingClientRect();
+    const cx = (e.touches ? e.touches[0].clientX : e.clientX), cy = (e.touches ? e.touches[0].clientY : e.clientY);
+    set(Math.min(1,Math.max(0,(cx-r.left)/r.width)), Math.min(1,Math.max(0,(cy-r.top)/r.height)));
+  };
+  el.addEventListener('pointermove', onMove);
+  el.addEventListener('touchmove', onMove, {passive:true});
+  el.addEventListener('pointerleave', () => { el.style.transform=''; });
+  if(window.DeviceOrientationEvent){
+    const h = e => { if(e.gamma==null) return; set(.5 + Math.max(-.5,Math.min(.5,e.gamma/60)), .5 + Math.max(-.5,Math.min(.5,(e.beta-45)/60))); };
+    window.addEventListener('deviceorientation', h);
+    setTimeout(()=>window.removeEventListener('deviceorientation', h), 60000);
+  }
+}
+function goalContainsCard(g, card){
+  if(!card) return false;
+  if((g.manual||[]).includes(card.id)) return true;
+  const dex = dexOfCard(card);
+  switch(g.type){
+    case 'pokedex': return !!dex;
+    case 'legendary': return !!dex && LEGENDARY.has(dex);
+    case 'generation': return !!dex && genOf(dex) === g.params.gen;
+    case 'species': return dex === g.params.dex;
+    case 'set': return card.set && card.set.id === g.params.setId;
+    case 'illustrator': return norm(card.illustrator) === norm(g.params.illustrator);
+    case 'rarity': return norm(card.rarity) === norm(g.params.rarity) && (!g.params.serieId || card.id.startsWith(g.params.serieId));
+    case 'deck': return (g.params.needs||[]).some(n => n.cardId === card.id);
+    default: return false;
+  }
+}
+
+/* ---------- OBJETIVOS ---------- */
+async function goalCards(g){
+  // devuelve {slots:[{key,label,cardIds:[candidatas],ownedCardId}], total, have, missingCost}
+  const slots = [];
+  const pushSlot = (key, label, cardIds) => {
+    const owned = cardIds.find(id => qtyOf(id) > 0) || null;
+    slots.push({key, label, cardIds, ownedCardId: owned});
+  };
+  if(g.type === 'pokedex' || g.type === 'legendary' || g.type === 'generation'){
+    const range = g.type==='generation' ? GENS[g.params.gen-1] : [1,1025];
+    for(let dex = range[0]; dex <= range[1]; dex++){
+      if(g.type==='legendary' && !LEGENDARY.has(dex)) continue;
+      const slot = S.pokedexSlots[dex];
+      const ownedIds = ownedCardIds().filter(id => {
+        const c = cache['/cards/'+id]; return c && dexOfCard(c.d) === dex;
+      });
+      pushSlot('dex-'+dex, `#${dex} ${SPECIES[dex-1]}`, slot && slot.cardId ? [slot.cardId, ...ownedIds] : ownedIds);
+      slots[slots.length-1].dex = dex;
+    }
+  } else if(g.type === 'set'){
+    const set = await getSet(g.params.setId);
+    const mode = g.params.mode || 'standard';
+    for(const c of set.cards){
+      const num = parseInt(c.localId, 10);
+      if(mode === 'standard' && set.cardCount.official && num > set.cardCount.official) continue;
+      pushSlot(c.id, `${c.localId} ${c.name}`, [c.id]);
+      if(mode === 'master'){
+        const detail = cache['/cards/'+c.id];
+        if(detail && detail.d.variants && detail.d.variants.reverse)
+          pushSlot(c.id+'-rev', `${c.localId} ${c.name} (reverse)`, [c.id]);
+      }
+    }
+  } else if(g.type === 'species'){
+    const list = await searchCards(SPECIES[g.params.dex-1]);
+    const ids = [...new Set([...list.map(c=>c.id), ...(g.manual||[])])];
+    for(const id of ids){ const c = list.find(x=>x.id===id); pushSlot(id, c ? c.name : id, [id]); }
+  } else if(g.type === 'illustrator'){
+    const list = await api('/cards?illustrator=' + encodeURIComponent(g.params.illustrator), {ttl:86400000});
+    for(const c of list) pushSlot(c.id, c.name, [c.id]);
+  } else if(g.type === 'rarity'){
+    const list = await api('/cards?rarity=' + encodeURIComponent(g.params.rarity), {ttl:86400000}).catch(()=>[]);
+    for(const c of list.slice(0,400)) pushSlot(c.id, c.name, [c.id]);
+  } else if(g.type === 'deck'){
+    for(const n of (g.params.needs||[])){
+      const have = qtyOf(n.cardId);
+      slots.push({key:n.cardId, label:n.label||n.cardId, cardIds:[n.cardId], ownedCardId: have>=n.qty ? n.cardId : null, needQty:n.qty, haveQty:have});
+    }
+  }
+  for(const id of (g.manual||[])){
+    if(!slots.some(s => s.cardIds.includes(id))) pushSlot('manual-'+id, id, [id]);
+  }
+  const have = slots.filter(s => s.ownedCardId).length;
+  let missingCost = 0, missingPriced = 0;
+  for(const s of slots){
+    if(s.ownedCardId) continue;
+    const prices = s.cardIds.map(id => priceOf(id)).filter(p => p != null);
+    if(prices.length){ missingCost += Math.min(...prices); missingPriced++; }
+  }
+  goalProgressMemo[g.id] = {have, total: slots.length};
+  return {slots, total: slots.length, have, missingCost, missingPriced};
+}
+async function viewGoals(){
+  view.innerHTML = `<span class="dymo">Cajas de proyecto</span><h1>Objetivos</h1>
+    <div class="list" id="goal-list">${S.goals.length ? '<p class="muted">Calculando progreso…</p>' : '<div class="empty-note">Sin objetivos. Crea el primero abajo.</div>'}</div>
+    <h2>Nuevo objetivo</h2>
+    <div class="grid2">
+      <button class="obj" data-new="pokedex"><span class="dymo amber">Pokédex</span><p class="small muted">Una carta de cada Pokémon, mejorable hueco a hueco.</p></button>
+      <button class="obj" data-new="legendary"><span class="dymo">Legendarios</span><p class="small muted">Legendarios y singulares.</p></button>
+      <button class="obj" data-new="species"><span class="dymo">Un Pokémon</span><p class="small muted">Todas las cartas de quien elijas.</p></button>
+      <button class="obj" data-new="set"><span class="dymo">Expansión</span><p class="small muted">Standard, parallel o master set.</p></button>
+      <button class="obj" data-new="generation"><span class="dymo">Generación</span><p class="small muted">Los Pokémon de una generación.</p></button>
+      <button class="obj" data-new="illustrator"><span class="dymo">Ilustrador</span><p class="small muted">Yuka Morii, Asako Ito, Shinji Kanda…</p></button>
+      <button class="obj" data-new="rarity"><span class="dymo">Rareza</span><p class="small muted">P. ej. todas las Rara Ilustración.</p></button>
+      <button class="obj" data-new="deck"><span class="dymo">Deck competitivo</span><p class="small muted">Qué tienes y qué te falta para jugarlo.</p></button>
+    </div>${FOOTER}`;
+  if(S.goals.length){
+    const rows = [];
+    for(const g of S.goals){
+      let p = {have:0,total:0,missingCost:0};
+      try{ p = await goalCards(g); }catch(e){}
+      rows.push(`<button class="list-item" data-goal="${esc(g.id)}"><span class="grow"><b>${esc(g.title)}</b>
+        <span class="bar" style="display:block;margin-top:6px"><i style="width:${p.total?Math.round(p.have/p.total*100):0}%"></i></span>
+        <span class="small muted">${p.have}/${p.total}${p.missingCost?` · completar ≈ ${eur(p.missingCost)} (con precios cargados)`:''}</span></span></button>`);
+    }
+    $('#goal-list').innerHTML = rows.join('');
+    $$('[data-goal]', view).forEach(b => b.addEventListener('click', () => go('goal', {goalId:b.dataset.goal})));
+  }
+  $$('[data-new]', view).forEach(b => b.addEventListener('click', () => newGoalSheet(b.dataset.new)));
+}
+async function newGoalSheet(type){
+  if(type === 'pokedex' || type === 'legendary'){
+    S.goals.push({id:uid(), type, title: type==='pokedex' ? 'Pokédex nacional' : 'Legendarios y singulares', params:{}, manual:[], createdAt:today()});
+    save(); toast('Objetivo creado'); go('goals'); return;
+  }
+  if(type === 'generation'){
+    openSheet(`<div class="sheet-head"><span class="dymo">Generación</span></div>
+      <div class="grid3">${GENS.map((g,i)=>`<button class="btn ghost" data-gen="${i+1}">Gen ${i+1}<br><span class="tiny muted">#${g[0]}–${g[1]}</span></button>`).join('')}</div>`);
+    $$('[data-gen]').forEach(b => b.addEventListener('click', () => {
+      S.goals.push({id:uid(), type:'generation', title:'Generación ' + b.dataset.gen, params:{gen:Number(b.dataset.gen)}, manual:[], createdAt:today()});
+      save(); closeSheet(); go('goals');
+    }));
+    return;
+  }
+  if(type === 'species'){
+    openSheet(`<div class="sheet-head"><span class="dymo">Todas las cartas de…</span></div>
+      <input id="sp-q" type="search" placeholder="Busca el Pokémon (Pikachu, Gengar…)" autocomplete="off">
+      <div id="sp-res" class="list" style="margin-top:10px"></div>`);
+    $('#sp-q').addEventListener('input', e => {
+      const q = norm(e.target.value);
+      const hits = SPECIES.map((n,i)=>[n,i+1]).filter(([n]) => norm(n).includes(q)).slice(0,12);
+      $('#sp-res').innerHTML = hits.map(([n,dex])=>`<button class="list-item" data-dex="${dex}"><span class="grow">#${dex} ${esc(n)}</span></button>`).join('');
+      $$('#sp-res [data-dex]').forEach(b => b.addEventListener('click', () => {
+        const dex = Number(b.dataset.dex);
+        S.goals.push({id:uid(), type:'species', title:'Todas las de ' + SPECIES[dex-1], params:{dex}, manual:[], createdAt:today()});
+        save(); closeSheet(); go('goals');
+      }));
+    });
+    return;
+  }
+  if(type === 'set'){
+    const sets = await getSets().catch(()=>[]);
+    openSheet(`<div class="sheet-head"><span class="dymo">Expansión</span></div>
+      <input id="set-q" type="search" placeholder="Busca la expansión…" autocomplete="off">
+      <label>Modo</label><div class="seg" id="set-mode">
+        <button data-m="standard" class="on">Standard</button><button data-m="parallel">Parallel</button><button data-m="master">Master</button></div>
+      <div id="set-res" class="list" style="margin-top:10px"></div>`);
+    let mode = 'standard';
+    $$('#set-mode button').forEach(b => b.addEventListener('click', () => {
+      $$('#set-mode button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); mode = b.dataset.m;
+    }));
+    const render = q => {
+      const hits = sets.filter(s => norm(s.name).includes(norm(q))).slice(-30).reverse();
+      $('#set-res').innerHTML = hits.map(s=>`<button class="list-item" data-set="${esc(s.id)}"><span class="grow"><b>${esc(s.name)}</b> <span class="muted small">${s.cardCount.total} cartas</span></span></button>`).join('');
+      $$('#set-res [data-set]').forEach(b => b.addEventListener('click', () => {
+        const s = sets.find(x=>x.id===b.dataset.set);
+        S.goals.push({id:uid(), type:'set', title:'Expansión: ' + s.name + ' (' + mode + ')', params:{setId:s.id, mode}, manual:[], createdAt:today()});
+        save(); closeSheet(); go('goals');
+      }));
+    };
+    render('');
+    $('#set-q').addEventListener('input', e => render(e.target.value));
+    return;
+  }
+  if(type === 'illustrator' || type === 'rarity'){
+    const isIll = type === 'illustrator';
+    openSheet(`<div class="sheet-head"><span class="dymo">${isIll?'Ilustrador':'Rareza'}</span></div>
+      <input id="x-q" placeholder="${isIll?'Nombre exacto (Yuka Morii)':'Rareza (Rara Ilustración)'}">
+      ${isIll?'<div class="chips">'+['Yuka Morii','Asako Ito','Shinji Kanda','Mitsuhiro Arita','5ban Graphics'].map(n=>`<button class="chip" data-n="${esc(n)}">${esc(n)}</button>`).join('')+'</div>'
+             :'<div class="chips">'+['Rara Ilustración','Rara Ilustración Especial','Ultra Rara','Rara Secreta','Mega Hiper Rara'].map(n=>`<button class="chip" data-n="${esc(n)}">${esc(n)}</button>`).join('')+'</div>'}
+      <button class="btn" id="x-save" style="width:100%;margin-top:10px">Crear objetivo</button>`);
+    $$('[data-n]').forEach(b => b.addEventListener('click', () => $('#x-q').value = b.dataset.n));
+    $('#x-save').addEventListener('click', () => {
+      const v = $('#x-q').value.trim(); if(!v) return;
+      S.goals.push({id:uid(), type, title:(isIll?'Ilustrador: ':'Rareza: ') + v,
+        params: isIll ? {illustrator:v} : {rarity:v}, manual:[], createdAt:today()});
+      save(); closeSheet(); go('goals');
+    });
+    return;
+  }
+  if(type === 'deck'){
+    openSheet(`<div class="sheet-head"><span class="dymo">Deck competitivo</span></div>
+      <label>Nombre del deck</label><input id="deck-name" placeholder="P. ej. Mega-Rayquaza ex">
+      <p class="small muted">Después añades las cartas necesarias y cantidades; la app cruza con tu colección y calcula lo que falta y su coste.</p>
+      <button class="btn" id="deck-save" style="width:100%">Crear deck</button>`);
+    $('#deck-save').addEventListener('click', () => {
+      const name = $('#deck-name').value.trim() || 'Deck sin nombre';
+      const g = {id:uid(), type:'deck', title:'Deck: ' + name, params:{needs:[]}, manual:[], createdAt:today()};
+      S.goals.push(g); save(); closeSheet(); go('goal', {goalId:g.id});
+    });
+  }
+}
+async function viewGoal({goalId}){
+  const g = S.goals.find(x => x.id === goalId);
+  if(!g){ go('goals'); return; }
+  view.innerHTML = '<p class="muted">Abriendo la caja de proyecto…</p>';
+  const p = await goalCards(g).catch(()=>({slots:[],total:0,have:0,missingCost:0,missingPriced:0}));
+  const isDex = ['pokedex','legendary','generation'].includes(g.type);
+  let body = '';
+  if(isDex){
+    const gens = g.type==='generation' ? [g.params.gen] : GENS.map((_,i)=>i+1);
+    body = gens.map(gen => {
+      const slots = p.slots.filter(s => genOf(s.dex) === gen);
+      if(!slots.length) return '';
+      const have = slots.filter(s=>s.ownedCardId).length;
+      return `<h2>Gen ${gen} · ${have}/${slots.length}</h2><div class="cardgrid">${slots.map(s => {
+        const card = s.ownedCardId && cache['/cards/'+s.ownedCardId] ? cache['/cards/'+s.ownedCardId].d : null;
+        return card ? cardTile(card) : `<button class="ccard missing" data-dexslot="${s.dex}"><div class="noimg">#${s.dex}<br>${esc(SPECIES[s.dex-1])}</div>
+          <div class="meta"><b>${esc(SPECIES[s.dex-1])}</b><span class="muted">hueco vacío</span></div></button>`;
+      }).join('')}</div>`;
+    }).join('');
+  } else {
+    body = `<div class="cardgrid">${p.slots.slice(0,300).map(s => {
+      const id = s.cardIds[0];
+      const card = cache['/cards/'+id] ? cache['/cards/'+id].d : {id, name:s.label, localId:''};
+      return cardTile(card, {missing:true});
+    }).join('')}</div>${p.slots.length>300?'<p class="muted small">Mostrando 300 huecos.</p>':''}`;
+  }
+  view.innerHTML = `
+    <button class="btn ghost small" data-back>← Objetivos</button>
+    <h1>${esc(g.title)}</h1>
+    <div class="bar"><i style="width:${p.total?Math.round(p.have/p.total*100):0}%"></i></div>
+    <p class="small muted">${p.have}/${p.total} huecos${p.missingCost?` · completar ≈ ${eur(p.missingCost)} con los precios ya cargados (${p.missingPriced} huecos con precio)`:''}</p>
+    <div class="row wrap">
+      <button class="btn ghost small" id="load-prices">Cargar precios de lo que falta</button>
+      <button class="btn ghost small" id="add-manual">Añadir carta a mano</button>
+      ${g.type==='deck'?'<button class="btn small" id="deck-add">Añadir carta al deck</button>':''}
+      <button class="btn danger small" id="del-goal">Borrar objetivo</button>
+    </div>
+    ${g.type==='deck' ? deckSummary(g, p) : ''}
+    ${body}${FOOTER}`;
+  $('[data-back]').addEventListener('click', () => go('goals'));
+  bindCardTiles(view);
+  $$('[data-dexslot]', view).forEach(b => b.addEventListener('click', () => dexSlotSheet(Number(b.dataset.dexslot))));
+  $('#del-goal').addEventListener('click', () => {
+    if(confirm('¿Borrar este objetivo? Tu colección no se toca.')){
+      S.goals = S.goals.filter(x=>x.id!==g.id); save(); go('goals');
+    }
+  });
+  $('#load-prices').addEventListener('click', async ev => {
+    ev.target.disabled = true; ev.target.textContent = 'Cargando…';
+    const missing = p.slots.filter(s=>!s.ownedCardId).flatMap(s=>s.cardIds).slice(0,150);
+    for(const id of [...new Set(missing)]){ try{ await getCard(id); }catch(e){} }
+    go('goal', {goalId});
+  });
+  $('#add-manual').addEventListener('click', () => pickCardSheet(async card => {
+    g.manual = [...new Set([...(g.manual||[]), card.id])]; save(); closeSheet(); go('goal', {goalId});
+  }));
+  const deckAdd = $('#deck-add');
+  if(deckAdd) deckAdd.addEventListener('click', () => pickCardSheet(async card => {
+    const qty = Number(prompt('¿Cuántas copias necesitas en el deck?', '1')) || 1;
+    g.params.needs.push({cardId:card.id, qty, label:card.name});
+    save(); closeSheet(); go('goal', {goalId});
+  }));
+}
+function deckSummary(g, p){
+  const rows = (g.params.needs||[]).map(n => {
+    const have = qtyOf(n.cardId), price = priceOf(n.cardId);
+    const falta = Math.max(0, n.qty - have);
+    return `<div class="list-item"><span class="grow"><b>${esc(n.label||n.cardId)}</b>
+      <span class="muted small">tienes ${have}/${n.qty}</span></span>
+      <span class="${falta?'down':'up'} small">${falta?`faltan ${falta}${price!=null?' · ~'+eur(price*falta):''}`:'completo'}</span></div>`;
+  }).join('');
+  return `<h2>Lista del deck</h2><div class="list">${rows || '<p class="muted small">Deck vacío: añade cartas.</p>'}</div>`;
+}
+async function dexSlotSheet(dex){
+  const slot = S.pokedexSlots[dex] || {cardId:null, history:[]};
+  openSheet(`<div class="sheet-head"><span class="dymo">Hueco #${dex} · ${esc(SPECIES[dex-1])}</span>
+    <button class="btn ghost small" id="sc">Cerrar</button></div>
+    <p class="small muted">${slot.cardId ? 'Titular actual: ' + esc(slot.cardId) : 'Hueco vacío.'}</p>
+    ${slot.history && slot.history.length ? `<h3>Historial del hueco</h3><div class="list">${slot.history.map(h=>`<div class="list-item"><span class="grow small">${esc(h.cardId)}<br><span class="muted">${esc(h.from||'')} → ${esc(h.to||'hoy')}</span></span></div>`).join('')}</div>`:''}
+    <button class="btn" id="dex-pick" style="width:100%;margin-top:12px">${slot.cardId?'Mejorar / sustituir titular':'Elegir carta para este hueco'}</button>
+    <p class="tiny muted">Al sustituir, la carta desplazada no desaparece: queda en el historial y tú decides si pasa detrás en el mismo bolsillo o a otra caja desde su detalle.</p>`);
+  $('#sc').addEventListener('click', closeSheet);
+  $('#dex-pick').addEventListener('click', () => pickCardSheet(async card => {
+    const prev = S.pokedexSlots[dex];
+    const history = prev ? [...(prev.history||[]), ...(prev.cardId?[{cardId:prev.cardId, from:prev.since||'', to:today()}]:[])] : [];
+    S.pokedexSlots[dex] = {cardId:card.id, since:today(), history};
+    if(qtyOf(card.id)===0) addCopy(card.id, {source:'pokedex'});
+    save(); closeSheet(); playTriage('new'); toast('Hueco #' + dex + ' ocupado por ' + card.name);
+    if(route.name==='goal') go('goal', route.params);
+  }, SPECIES[dex-1]));
+}
+function pickCardSheet(onPick, preset=''){
+  openSheet(`<div class="sheet-head"><span class="dymo">Buscar carta</span><button class="btn ghost small" id="sc">Cerrar</button></div>
+    <input id="pick-q" type="search" placeholder="Nombre de la carta…" value="${esc(preset)}" autocomplete="off">
+    <div id="pick-res" class="cardgrid" style="margin-top:12px"></div>`);
+  $('#sc').addEventListener('click', closeSheet);
+  let deb;
+  const run = async () => {
+    const q = $('#pick-q').value.trim(); if(q.length<2) return;
+    const list = await searchCards(q).catch(()=>[]);
+    $('#pick-res').innerHTML = list.slice(0,30).map(c=>cardTile(c)).join('');
+    $$('#pick-res [data-card]').forEach(el => el.addEventListener('click', async () => {
+      const card = await getCard(el.dataset.card).catch(()=>({id:el.dataset.card, name:el.dataset.card}));
+      onPick(card);
+    }));
+  };
+  $('#pick-q').addEventListener('input', () => { clearTimeout(deb); deb=setTimeout(run,350); });
+  if(preset) run();
+}
+
+/* ---------- BINDERS / CAJAS / BANDEJA / MUDANZA ---------- */
+async function viewBinders(){
+  view.innerHTML = `<span class="dymo">Ubicación física</span><h1>Binders y cajas</h1>
+    <div class="grid2">${S.locations.map(l => `
+      <button class="obj ${l.kind==='caja'?'bulk-box':'binder-obj'}" data-loc="${esc(l.id)}"
+        ${l.kind!=='caja'?`style="background:linear-gradient(160deg,${esc(l.color||'#31435c')},#1d232c)"`:''}>
+        <span class="dymo">${esc(l.name)}</span>
+        <div class="small muted" style="margin-top:8px">${esc(l.kind)} · ${S.copies.filter(c=>c.locationId===l.id).reduce((a,c)=>a+c.qty,0)} cartas</div>
+      </button>`).join('')}
+      <button class="obj tray" data-go="tray"><span class="dymo amber">Bandeja de triaje</span>
+        <div class="small muted" style="margin-top:8px">${S.copies.filter(c=>!c.locationId).reduce((a,c)=>a+c.qty,0)} sin archivar</div></button>
+    </div>
+    <h2>Nuevo sitio físico</h2>
+    <div class="obj">
+      <label>Nombre</label><input id="loc-name" placeholder="Binder ilustradores, Caja roja fila 2…">
+      <div class="grid2"><div><label>Tipo</label><select id="loc-kind">
+        <option value="binder">Binder</option><option value="carpeta">Carpeta</option><option value="caja">Caja</option></select></div>
+      <div><label>Color del lomo</label><input id="loc-color" type="color" value="#31435c" style="height:44px;padding:4px"></div></div>
+      <button class="btn" id="loc-add" style="width:100%;margin-top:12px">Crear sitio</button>
+    </div>${FOOTER}`;
+  $$('[data-loc]', view).forEach(b => b.addEventListener('click', () => go('binder', {locId:b.dataset.loc})));
+  $$('[data-go]', view).forEach(b => b.addEventListener('click', () => go(b.dataset.go)));
+  $('#loc-add').addEventListener('click', () => {
+    const name = $('#loc-name').value.trim(); if(!name) return toast('Ponle nombre');
+    S.locations.push({id:uid(), kind:$('#loc-kind').value, name, color:$('#loc-color').value});
+    save(); go('binders');
+  });
+}
+async function viewBinder({locId, page=1}){
+  const loc = S.locations.find(l => l.id === locId);
+  if(!loc){ go('binders'); return; }
+  const copies = S.copies.filter(c => c.locationId === locId);
+  for(const c of copies){ if(!cache['/cards/'+c.cardId]){ try{ await getCard(c.cardId); }catch(e){} } }
+  const isBinder = loc.kind !== 'caja';
+  const maxPage = Math.max(1, ...copies.map(c => c.page||1));
+  let body = '';
+  if(isBinder){
+    const slots = {};
+    copies.filter(c => (c.page||1) === page).forEach(c => { if(c.slot>=1 && c.slot<=9) slots[c.slot] = c; });
+    const unslotted = copies.filter(c => !c.slot);
+    body = `<div class="binder-page"><div class="pockets">
+      ${[1,2,3,4,5,6,7,8,9].map(n => {
+        const c = slots[n];
+        const card = c && cache['/cards/'+c.cardId] ? cache['/cards/'+c.cardId].d : null;
+        return c
+          ? `<button class="pocket" data-card="${esc(c.cardId)}" data-copy="${esc(c.id)}">
+              ${card && card.image?`<img src="${imgUrl(card)}" alt="${esc(card.name)}">`:`<span class="slot-label dymo">${esc(c.cardId)}</span>`}
+              ${c.qty>1?`<span class="slot-label dymo amber">×${c.qty}</span>`:''}</button>`
+          : `<button class="pocket empty" data-empty="${n}">hueco ${n}</button>`;
+      }).join('')}
+    </div></div>
+    <div class="row" style="justify-content:space-between;margin-top:12px">
+      <button class="btn ghost small" id="pg-prev" ${page<=1?'disabled':''}>← Página</button>
+      <span class="dymo">Página ${page} / ${maxPage}</span>
+      <button class="btn ghost small" id="pg-next">Página →</button>
+    </div>
+    ${unslotted.length?`<h2>En este binder sin hueco asignado</h2><div class="cardgrid">${unslotted.map(c=>{
+      const card = cache['/cards/'+c.cardId] ? cache['/cards/'+c.cardId].d : {id:c.cardId,name:c.cardId};
+      return cardTile(card);}).join('')}</div>`:''}`;
+  } else {
+    body = copies.length ? `<div class="cardgrid">${copies.map(c => {
+      const card = cache['/cards/'+c.cardId] ? cache['/cards/'+c.cardId].d : {id:c.cardId,name:c.cardId};
+      return cardTile(card);}).join('')}</div>`
+      : '<div class="empty-note">Caja vacía.</div>';
+  }
+  view.innerHTML = `<button class="btn ghost small" data-back>← Binders y cajas</button>
+    <h1>${esc(loc.name)}</h1><p class="muted small">${esc(loc.kind)} · ${copies.reduce((a,c)=>a+c.qty,0)} cartas</p>
+    ${body}
+    <div class="row wrap" style="margin-top:16px">
+      <button class="btn ghost small" id="mudanza">Modo mudanza</button>
+      <button class="btn danger small" id="del-loc">Borrar sitio</button>
+    </div>${FOOTER}`;
+  $('[data-back]').addEventListener('click', () => go('binders'));
+  bindCardTiles(view);
+  const prev = $('#pg-prev'), next = $('#pg-next');
+  if(prev) prev.addEventListener('click', () => { playPlastic(); go('binder', {locId, page:page-1}); });
+  if(next) next.addEventListener('click', () => { playPlastic(); go('binder', {locId, page:page+1}); });
+  $$('[data-empty]', view).forEach(b => b.addEventListener('click', () => {
+    pickCardSheet(async card => {
+      addCopy(card.id, {locationId:locId, page, slot:Number(b.dataset.empty), treatment:'binder-sleeve'});
+      closeSheet(); playTriage('new'); go('binder', {locId, page});
+    });
+  }));
+  $('#del-loc').addEventListener('click', () => {
+    if(!confirm('¿Borrar este sitio? Las cartas pasan a la bandeja de triaje.')) return;
+    S.copies.forEach(c => { if(c.locationId===locId){ c.locationId=null; c.page=null; c.slot=null; } });
+    S.locations = S.locations.filter(l => l.id !== locId);
+    save(); go('binders');
+  });
+  $('#mudanza').addEventListener('click', () => mudanzaSheet(loc));
+}
+/* Modo mudanza: instrucciones paso a paso para reorganizar físicamente */
+function mudanzaSheet(loc){
+  const copies = S.copies.filter(c => c.locationId === loc.id);
+  openSheet(`<div class="sheet-head"><span class="dymo">Modo mudanza · ${esc(loc.name)}</span>
+    <button class="btn ghost small" id="sc">Cerrar</button></div>
+    <p class="small muted">Elige una carta y su destino. La app te dicta el movimiento físico y actualiza el mapa. Sin mover 150 cartas a ciegas.</p>
+    <div id="mud-list" class="list">${copies.map(c => {
+      const card = cache['/cards/'+c.cardId] ? cache['/cards/'+c.cardId].d : {name:c.cardId};
+      return `<button class="list-item" data-mud="${esc(c.id)}"><span class="grow"><b>${esc(card.name)}</b>
+        <span class="muted small">pág. ${c.page||'—'} · hueco ${c.slot||'—'}</span></span><span>Mover ›</span></button>`;
+    }).join('') || '<p class="muted">Nada que mover aquí.</p>'}</div>
+    <div id="mud-step"></div>`);
+  $('#sc').addEventListener('click', closeSheet);
+  $$('[data-mud]').forEach(b => b.addEventListener('click', () => {
+    const copy = S.copies.find(c => c.id === b.dataset.mud);
+    const card = cache['/cards/'+copy.cardId] ? cache['/cards/'+copy.cardId].d : {name:copy.cardId};
+    $('#mud-step').innerHTML = `<div class="sticky" style="margin-top:14px">
+      <strong>Paso físico</strong>Saca <b>${esc(card.name)}</b> de la página ${copy.page||'—'}, hueco ${copy.slot||'—'}.
+      Déjala sobre el tapete y dime dónde va:</div>
+      <div class="grid2"><div><label>Nueva página</label><input id="mud-page" type="number" min="1" value="${copy.page||1}"></div>
+      <div><label>Nuevo hueco (1-9)</label><input id="mud-slot" type="number" min="1" max="9" value="${copy.slot||1}"></div></div>
+      <button class="btn" id="mud-do" style="width:100%;margin-top:12px">Ya la he metido ahí</button>`;
+    $('#mud-do').addEventListener('click', () => {
+      const page = Number($('#mud-page').value)||1, slot = Number($('#mud-slot').value)||1;
+      const occupant = S.copies.find(c => c.locationId===loc.id && c.page===page && c.slot===slot && c.id!==copy.id);
+      if(occupant && !confirm('Ese hueco está ocupado. ¿Intercambiar posiciones?')) return;
+      if(occupant){ occupant.page = copy.page; occupant.slot = copy.slot; }
+      copy.page = page; copy.slot = slot;
+      save(); playPlastic(); toast(card.name + ' → página ' + page + ', hueco ' + slot);
+      mudanzaSheet(loc);
+    });
+  }));
+}
+async function viewTray(){
+  const copies = S.copies.filter(c => !c.locationId);
+  for(const c of copies){ if(!cache['/cards/'+c.cardId]){ try{ await getCard(c.cardId); }catch(e){} } }
+  view.innerHTML = `<span class="dymo amber">Bandeja de triaje</span><h1>Sin archivar</h1>
+    <p class="muted small">Toca una carta para decir dónde vive físicamente.</p>
+    ${copies.length ? `<div class="cardgrid">${copies.map(c => {
+      const card = cache['/cards/'+c.cardId] ? cache['/cards/'+c.cardId].d : {id:c.cardId,name:c.cardId};
+      return cardTile(card);}).join('')}</div>` : '<div class="empty-note">Bandeja limpia. Buen coleccionista.</div>'}
+    ${FOOTER}`;
+  bindCardTiles(view);
+}
+
+/* ---------- ESCÁNER: mesa de luz ---------- */
+let camStream = null, ocrWorker = null, scanSession = null;
+function stopCamera(){
+  if(camStream){ camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+}
+async function startCamera(videoEl){
+  stopCamera();
+  camStream = await navigator.mediaDevices.getUserMedia({
+    video:{facingMode:{ideal:'environment'}, width:{ideal:1920}, height:{ideal:1440}}, audio:false});
+  videoEl.srcObject = camStream;
+  await videoEl.play();
+  return camStream;
+}
+async function getOcr(){
+  if(ocrWorker) return ocrWorker;
+  if(!window.Tesseract) throw new Error('Tesseract.js aún cargando o sin conexión');
+  ocrWorker = await Tesseract.createWorker('eng');
+  await ocrWorker.setParameters({tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/- '});
+  return ocrWorker;
+}
+/* OCR de la franja inferior: código de expansión + número (ej. DLR 141/103) */
+async function ocrStrip(videoEl){
+  const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
+  if(!vw) throw new Error('Cámara sin imagen todavía');
+  const canvas = document.createElement('canvas');
+  // guía en pantalla: inset 6% 12%; franja inferior de la carta
+  const gx = vw*0.12, gw = vw*0.76, gy = vh*0.06, gh = vh*0.88;
+  const sx = gx, sy = gy + gh*0.80, sw = gw, sh = gh*0.20;
+  canvas.width = 1200; canvas.height = Math.round(1200*sh/sw);
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  const img = ctx.getImageData(0,0,canvas.width,canvas.height);
+  for(let i=0;i<img.data.length;i+=4){
+    const g = (img.data[i]+img.data[i+1]+img.data[i+2])/3;
+    const v = g > 140 ? 255 : 0;
+    img.data[i]=img.data[i+1]=img.data[i+2]=v;
+  }
+  ctx.putImageData(img,0,0);
+  const worker = await getOcr();
+  const {data} = await worker.recognize(canvas);
+  return {text:(data.text||'').toUpperCase(), canvas};
+}
+function parseCardCode(text){
+  const t = text.replace(/[^A-Z0-9/\s-]/g,' ');
+  const m = t.match(/\b([A-Z]{2,5})\s*[- ]?\s*(\d{1,3})\s*\/\s*(\d{1,3})\b/) || t.match(/\b([A-Z]{2,5})\s+(\d{1,3})\b/);
+  if(!m) return null;
+  return {code:m[1], number:m[2].padStart(3,'0'), raw:m[0]};
+}
+let setCodeMap = null;
+async function resolveCode(code, number){
+  if(!setCodeMap){
+    setCodeMap = {};
+    const sets = await getSets();
+    for(const s of sets){
+      const detail = cache['/sets/'+s.id];
+      if(detail && detail.d.abbreviation && detail.d.abbreviation.official)
+        setCodeMap[detail.d.abbreviation.official.toUpperCase()] = s.id;
+    }
+    // códigos impresos conocidos de expansiones recientes (verificados en TCGdex)
+    Object.assign(setCodeMap, {DLR:'me06', MEG:'me01', PFL:'me02', ASC:'me02.5', POR:'me03', SVI:'sv01'});
+  }
+  const setId = setCodeMap[code];
+  if(!setId) return null;
+  const set = await getSet(setId);
+  const card = set.cards.find(c => c.localId === number || parseInt(c.localId,10) === parseInt(number,10));
+  return card ? getCard(card.id) : null;
+}
+async function viewScan(){
+  scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
+  view.innerHTML = `
+    <span class="dymo green">Mesa de luz</span><h1>Modo apertura</h1>
+    <p class="small muted">Cámara abierta, carta a carta. Nueva = sonido de funda y acorde. Repetida bulk = cartón seco. Hit repetido = snap de toploader.</p>
+    <div class="seg" id="scan-mode">
+      <button data-m="apertura" class="on">Apertura / añadir</button>
+      <button data-m="inspeccion">Inspección</button>
+    </div>
+    <div class="obj" style="margin:12px 0">
+      <label style="margin-top:0">Producto que estás abriendo (para la factura de realidad)</label>
+      <div class="grid2"><input id="op-label" placeholder="ETB Dominio Delta" value="${esc(scanSession.label)}">
+      <input id="op-cost" type="number" step="0.01" min="0" placeholder="Coste €" value="${scanSession.cost||''}"></div>
+    </div>
+    <div class="scan-stage">
+      <video id="scan-video" playsinline muted></video>
+      <div class="scan-guide"></div><div class="scan-strip"></div>
+      <div id="triage-slot"></div>
+    </div>
+    <div class="row wrap" style="margin-top:12px">
+      <button class="btn grow" id="scan-shot">Escanear carta</button>
+      <button class="btn ghost" id="scan-auto">Auto</button>
+      <button class="btn ghost" id="scan-byok">IA con mi clave</button>
+    </div>
+    <p class="tiny muted" id="scan-status">El OCR lee el código y número de abajo (ej. DLR 141/103). Sin IA salvo que pulses el botón BYOK.</p>
+    <h2>Fallback manual instantáneo</h2>
+    <div class="grid2">
+      <input id="man-code" placeholder="Código (DLR)" style="text-transform:uppercase">
+      <input id="man-num" placeholder="Número (141)" inputmode="numeric">
+    </div>
+    <button class="btn ghost" id="man-go" style="width:100%;margin-top:8px">Añadir por código + número</button>
+    <div class="searchbar" style="margin-top:10px"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg>
+      <input id="man-name" type="search" placeholder="…o busca por nombre"></div>
+    <div id="man-res" class="cardgrid" style="margin-top:10px"></div>
+    <h2>Sesión (${scanSession.items.length} cartas)</h2>
+    <div class="session-stack" id="session-stack">${scanSession.items.map(i =>
+      `<div>${i.image?`<img src="${i.image}/low.webp" alt="">`:''}<div class="tag-mini">${esc(i.name)}</div></div>`).join('')}</div>
+    <button class="btn" id="close-opening" style="width:100%" ${scanSession.items.length?'':'disabled'}>Cerrar apertura · factura de realidad</button>
+    ${FOOTER}`;
+  const video = $('#scan-video');
+  try{ await startCamera(video); }
+  catch(e){ $('#scan-status').textContent = 'Sin cámara (' + e.message + '). Usa el fallback manual: funciona igual de bien para registrar.'; }
+  let mode = 'apertura', autoTimer = null, busy = false;
+  $$('#scan-mode button').forEach(b => b.addEventListener('click', () => {
+    $$('#scan-mode button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); mode = b.dataset.m;
+    if(mode==='inspeccion') toast('Modo inspección: escanea para ver precio y tratamiento, sin añadir');
+  }));
+  async function handleCard(card){
+    const wasOwned = qtyOf(card.id) > 0;
+    const p = cardPrice(card); const price = p ? (p.trend ?? 0) : 0;
+    const inGoal = S.goals.some(g => goalContainsCard(g, card));
+    const treat = suggestTreatment(card, {isNew:!wasOwned, inGoal});
+    const kind = !wasOwned ? 'new' : (price >= 3 || treat.code==='venta' || treat.code==='toploader' ? 'hit' : 'bulk');
+    if(mode === 'apertura'){
+      addCopy(card.id, {treatment:treat.code, source:'escaner'});
+      scanSession.items.push({cardId:card.id, name:card.name, image:card.image, wasOwned, price, inGoal});
+      scanSession.label = $('#op-label').value; scanSession.cost = Number($('#op-cost').value)||0;
+    }
+    playTriage(kind);
+    const label = kind==='new' ? 'Nueva para tu colección' : kind==='hit' ? 'Repetida valiosa: a cambios/venta' : 'Repetida bulk';
+    $('#triage-slot').innerHTML = `<div class="triage-tag">
+      <span class="dymo ${kind==='new'?'green':kind==='hit'?'amber':'red'}">${label}</span>
+      <div class="row" style="margin-top:8px">${card.image?`<img src="${imgUrl(card)}" style="width:52px;border-radius:6px">`:''}
+      <span class="grow"><b>${esc(card.name)}</b> <span class="muted small">${esc(card.set.name)} ${esc(card.localId)}</span><br>
+      <span class="small">${p?`~${eur(p.trend ?? p.avg30)} · `:''}${esc(treat.label)}</span></span>
+      <button class="btn ghost small" id="tag-detail">Detalle</button></div></div>`;
+    $('#tag-detail').addEventListener('click', () => openCardDetail(card.id));
+    const stack = $('#session-stack');
+    if(stack) stack.innerHTML = scanSession.items.map(i =>
+      `<div>${i.image?`<img src="${i.image}/low.webp" alt="">`:''}<div class="tag-mini">${esc(i.name)}</div></div>`).join('');
+    const closeBtn = $('#close-opening'); if(closeBtn) closeBtn.disabled = !scanSession.items.length;
+  }
+  async function shoot(){
+    if(busy) return; busy = true;
+    const status = $('#scan-status');
+    try{
+      status.textContent = 'Leyendo código y número…';
+      const {text} = await ocrStrip(video);
+      const parsed = parseCardCode(text);
+      if(!parsed){ status.textContent = 'No leí el código ("' + text.trim().slice(0,40) + '"). Acerca la carta, evita brillo, o usa el fallback manual / IA con tu clave.'; return; }
+      status.textContent = 'Leído: ' + parsed.code + ' ' + parsed.number + ' · buscando…';
+      const card = await resolveCode(parsed.code, parsed.number);
+      if(!card){ status.textContent = 'Código ' + parsed.code + ' no resuelto. Prueba el fallback manual con el nombre.'; return; }
+      await handleCard(card);
+      status.textContent = 'Listo. Siguiente carta.';
+    }catch(e){ status.textContent = 'OCR no disponible: ' + e.message; }
+    finally{ busy = false; }
+  }
+  $('#scan-shot').addEventListener('click', shoot);
+  $('#scan-auto').addEventListener('click', ev => {
+    if(autoTimer){ clearInterval(autoTimer); autoTimer=null; ev.target.textContent='Auto'; }
+    else { autoTimer = setInterval(shoot, 2600); ev.target.textContent='Parar auto'; toast('Auto: escaneo cada ~2,6 s. Pasa cartas despacio.'); }
+  });
+  $('#scan-byok').addEventListener('click', async () => {
+    const status = $('#scan-status');
+    if(!S.settings.byokKey){ status.textContent = 'Configura tu API key en Más → Ajustes. La clave se guarda solo en tu móvil.'; return; }
+    status.textContent = 'Preguntando a tu modelo de visión…';
+    try{
+      const card = await byokIdentify(video);
+      if(card){ await handleCard(card); status.textContent = 'Identificada con tu clave.'; }
+      else status.textContent = 'El modelo no la identificó con seguridad. Fallback manual.';
+    }catch(e){ status.textContent = 'BYOK falló: ' + e.message; }
+  });
+  $('#man-go').addEventListener('click', async () => {
+    const code = $('#man-code').value.trim().toUpperCase(), num = $('#man-num').value.trim().padStart(3,'0');
+    if(!code || !num) return toast('Código y número, por favor');
+    const card = await resolveCode(code, num).catch(()=>null);
+    if(card) handleCard(card); else toast('No encontrada: ' + code + ' ' + num);
+  });
+  let deb;
+  $('#man-name').addEventListener('input', e => {
+    clearTimeout(deb);
+    deb = setTimeout(async () => {
+      const q = e.target.value.trim(); if(q.length<2) return;
+      const list = await searchCards(q).catch(()=>[]);
+      $('#man-res').innerHTML = list.slice(0,12).map(c=>cardTile(c)).join('');
+      $$('#man-res [data-card]').forEach(el => el.addEventListener('click', async () => {
+        handleCard(await getCard(el.dataset.card));
+      }));
+    }, 350);
+  });
+  $('#close-opening').addEventListener('click', () => {
+    const items = scanSession.items;
+    const cost = Number($('#op-cost').value) || scanSession.cost || 0;
+    const label = $('#op-label').value || 'Apertura';
+    const newForGoals = items.filter(i => !i.wasOwned && i.inGoal).length;
+    const newCards = items.filter(i => !i.wasOwned).length;
+    const sellable = items.filter(i => i.wasOwned).reduce((a,i)=>a+(i.price||0),0);
+    const net = cost - sellable;
+    S.openings.push({id:uid(), date:today(), label, cost, cardIds:items.map(i=>i.cardId), newForGoals, sellableValue:sellable});
+    if(cost > 0) S.purchases.push({id:uid(), date:today(), kind:'sellado', label, cost});
+    save();
+    openSheet(`<div class="sheet-head"><span class="dymo amber">Factura de realidad</span>
+      <button class="btn ghost small" id="sc">Cerrar</button></div>
+      <div class="ticket ${net>cost?'over':''}">
+        <div class="line"><span>${esc(label)}</span><span>${today()}</span></div><hr>
+        <div class="line"><span>Coste pagado</span><span>${eur(cost)}</span></div>
+        <div class="line"><span>Cartas escaneadas</span><span>${items.length}</span></div>
+        <div class="line"><span>Nuevas para tu colección</span><span>${newCards}</span></div>
+        <div class="line"><span>Nuevas para objetivos</span><span>${newForGoals}</span></div>
+        <div class="line"><span>Valor vendible de repetidas</span><span>${eur(sellable)}</span></div><hr>
+        <div class="line total"><span>Coste neto de la diversión</span><span>${eur(net)}</span></div>
+        <p class="tiny">No es «has perdido X»: es lo que te costó avanzar en tus objetivos descontando lo que puedes vender.</p>
+      </div>`);
+    $('#sc').addEventListener('click', closeSheet);
+    scanSession = {items:[], openingId:null, label:'', cost:0};
+  });
+}
+/* BYOK: visión solo bajo demanda, con la clave del usuario */
+async function byokIdentify(videoEl){
+  const canvas = document.createElement('canvas');
+  canvas.width = 768; canvas.height = Math.round(768 * videoEl.videoHeight / videoEl.videoWidth);
+  canvas.getContext('2d').drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+  const b64 = canvas.toDataURL('image/jpeg', .82).split(',')[1];
+  const prompt = 'Identifica esta carta de Pokémon TCG. Responde SOLO JSON: {"code":"DLR","number":"141","name":"..."} con el código de expansión y número impresos abajo. Si no se lee, {"code":null}.';
+  const provider = S.settings.byokProvider, key = S.settings.byokKey;
+  let text = '';
+  if(provider === 'gemini'){
+    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=' + encodeURIComponent(key), {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({contents:[{parts:[{text:prompt},{inline_data:{mime_type:'image/jpeg',data:b64}}]}]})});
+    if(!r.ok) throw new Error('Gemini ' + r.status);
+    const d = await r.json();
+    text = d.candidates?.[0]?.content?.parts?.map(p=>p.text||'').join('') || '';
+  } else if(provider === 'openai' || provider === 'openrouter'){
+    const url = provider==='openai' ? 'https://api.openai.com/v1/chat/completions' : 'https://openrouter.ai/api/v1/chat/completions';
+    const model = provider==='openai' ? 'gpt-4o-mini' : 'google/gemini-2.0-flash-001';
+    const r = await fetch(url, {method:'POST',
+      headers:{'Content-Type':'application/json','Authorization':'Bearer ' + key},
+      body: JSON.stringify({model, messages:[{role:'user', content:[
+        {type:'text', text:prompt},
+        {type:'image_url', image_url:{url:'data:image/jpeg;base64,' + b64}}]}]})});
+    if(!r.ok) throw new Error(provider + ' ' + r.status);
+    const d = await r.json();
+    text = d.choices?.[0]?.message?.content || '';
+  } else if(provider === 'claude'){
+    const r = await fetch('https://api.anthropic.com/v1/messages', {method:'POST',
+      headers:{'Content-Type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body: JSON.stringify({model:'claude-3-5-haiku-latest', max_tokens:200, messages:[{role:'user', content:[
+        {type:'image', source:{type:'base64', media_type:'image/jpeg', data:b64}},
+        {type:'text', text:prompt}]}]})});
+    if(!r.ok) throw new Error('Claude ' + r.status);
+    const d = await r.json();
+    text = (d.content||[]).map(c=>c.text||'').join('');
+  }
+  const m = text.match(/\{[^}]*\}/);
+  if(!m) return null;
+  const parsed = JSON.parse(m[0]);
+  if(parsed.code && parsed.number) return resolveCode(String(parsed.code).toUpperCase(), String(parsed.number).padStart(3,'0'));
+  if(parsed.name){
+    const list = await searchCards(parsed.name);
+    if(list.length) return getCard(list[0].id);
+  }
+  return null;
+}
+
+/* ---------- LUPA DE CENTRADO ---------- */
+async function viewLoupe(params={}){
+  view.innerHTML = `<span class="dymo">Inspección honesta</span><h1>Lupa de centrado</h1>
+    <p class="small muted">Mide el centrado y te da un <b>techo máximo teórico</b>. No promete ningún grado: la cámara no ve micro-rayaduras ni dents.</p>
+    <div class="loupe-stage" id="loupe-stage">
+      <video id="loupe-video" playsinline muted></video>
+      <div class="guide-line v" id="g-l" style="left:12%"></div>
+      <div class="guide-line v" id="g-r" style="left:88%"></div>
+      <div class="guide-line v" id="g-il" style="left:20%"></div>
+      <div class="guide-line v" id="g-ir" style="left:80%"></div>
+      <div class="guide-line h" id="g-t" style="top:8%"></div>
+      <div class="guide-line h" id="g-b" style="top:92%"></div>
+      <div class="guide-line h" id="g-it" style="top:16%"></div>
+      <div class="guide-line h" id="g-ib" style="top:84%"></div>
+    </div>
+    <p class="tiny muted">Arrastra las guías: exteriores al borde de la carta, interiores al borde del marco impreso. Fondo oscuro mate para ver esquinas.</p>
+    <div class="obj" id="loupe-result"></div>
+    <h2>Checklist con luz oblicua</h2>
+    <p class="small muted">Inclina la carta unos 30° bajo una luz y responde sin autoengañarte:</p>
+    <div class="checkrow"><input type="checkbox" id="chk-print"><label for="chk-print" style="margin:0">Veo líneas de impresión al cruzar la luz</label></div>
+    <div class="checkrow"><input type="checkbox" id="chk-white"><label for="chk-white" style="margin:0">Puntos blancos en esquinas traseras (whitening)</label></div>
+    <div class="checkrow"><input type="checkbox" id="chk-dent"><label for="chk-dent" style="margin:0">Dents, marcas de uña o abolladuras</label></div>
+    <div class="checkrow"><input type="checkbox" id="chk-scratch"><label for="chk-scratch" style="margin:0">Rayaduras visibles en el holo</label></div>
+    <button class="btn" id="loupe-calc" style="width:100%;margin-top:14px">Calcular techo teórico</button>
+    <div id="loupe-verdict" style="margin-top:12px"></div>${FOOTER}`;
+  try{ await startCamera($('#loupe-video')); }
+  catch(e){ $('#loupe-result').innerHTML = '<span class="muted small">Sin cámara: puedes ajustar guías sobre la guía vacía, pero la medición real necesita foto de tu carta.</span>'; }
+  const stage = $('#loupe-stage');
+  const pos = {l:12, r:88, il:20, ir:80, t:8, b:92, it:16, ib:84};
+  function draw(){
+    $('#g-l').style.left = pos.l+'%'; $('#g-r').style.left = pos.r+'%';
+    $('#g-il').style.left = pos.il+'%'; $('#g-ir').style.left = pos.ir+'%';
+    $('#g-t').style.top = pos.t+'%'; $('#g-b').style.top = pos.b+'%';
+    $('#g-it').style.top = pos.it+'%'; $('#g-ib').style.top = pos.ib+'%';
+    const left = pos.il-pos.l, right = pos.r-pos.ir, top = pos.it-pos.t, bottom = pos.b-pos.ib;
+    const lr = left+right>0 ? Math.round(left/(left+right)*100) : 50;
+    const tb = top+bottom>0 ? Math.round(top/(top+bottom)*100) : 50;
+    $('#loupe-result').innerHTML = `<span class="dymo amber">Centrado medido</span>
+      <p style="margin:8px 0 0">Izq/Der <b>${lr}/${100-lr}</b> · Arr/Abj <b>${tb}/${100-tb}</b></p>
+      <p class="small muted" style="margin:4px 0 0">Referencia: PSA 10 admite hasta 60/40 frontal; CGC 10 pide ~55/45 o mejor.</p>`;
+    return {lr, tb};
+  }
+  draw();
+  const drag = (id, key, axis) => {
+    const el = $(id);
+    el.addEventListener('pointerdown', e => {
+      e.preventDefault(); el.setPointerCapture(e.pointerId);
+      const move = ev => {
+        const r = stage.getBoundingClientRect();
+        pos[key] = Math.min(99, Math.max(1, axis==='x' ? (ev.clientX-r.left)/r.width*100 : (ev.clientY-r.top)/r.height*100));
+        draw();
+      };
+      const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); };
+      el.addEventListener('pointermove', move); el.addEventListener('pointerup', up);
+    });
+  };
+  drag('#g-l','l','x'); drag('#g-r','r','x'); drag('#g-il','il','x'); drag('#g-ir','ir','x');
+  drag('#g-t','t','y'); drag('#g-b','b','y'); drag('#g-it','it','y'); drag('#g-ib','ib','y');
+  $('#loupe-calc').addEventListener('click', () => {
+    const {lr, tb} = draw();
+    const worst = Math.max(lr, 100-lr, tb, 100-tb);
+    let ceiling = 10, notes = [];
+    if(worst > 70){ ceiling = 8; notes.push('Centrado muy desviado: descarta notas altas.'); }
+    else if(worst > 60){ ceiling = 9; notes.push('Centrado fuera del 60/40: techo en 9.'); }
+    else if(worst > 55){ notes.push('Centrado apto para PSA 10 (60/40), justo para CGC 10.'); }
+    else notes.push('Centrado excelente sobre el papel.');
+    if($('#chk-dent').checked){ ceiling = Math.min(ceiling, 6); notes.push('Un dent baja una carta perfecta a ~6 en PSA. No la envíes buscando un 10.'); }
+    if($('#chk-print').checked){ ceiling = Math.min(ceiling, 9); notes.push('Print lines visibles: techo en 9.'); }
+    if($('#chk-white').checked){ ceiling = Math.min(ceiling, 9); notes.push('Whitening en esquinas: techo en 9, según cantidad.'); }
+    if($('#chk-scratch').checked){ ceiling = Math.min(ceiling, 8); notes.push('Rayaduras en holo: techo en 8.'); }
+    $('#loupe-verdict').innerHTML = `<div class="ticket"><div class="line total"><span>Techo máximo teórico</span><span>~${ceiling}</span></div>
+      ${notes.map(n=>`<div class="line"><span>${esc(n)}</span></div>`).join('')}
+      <hr><p class="tiny">Esto no es un grado ni una promesa: es el máximo al que aspiraría si todo lo que la cámara no ve estuviera perfecto. Gradear desde España cuesta unos 22–28 € por carta vía intermediario y tarda meses; en español, solo compensa con raw alto o valor sentimental.</p></div>`;
+  });
+}
+
+/* ---------- PRESUPUESTO ---------- */
+function periodStart(period, d=new Date()){
+  const y = d.getFullYear(), m = d.getMonth();
+  if(period==='monthly') return new Date(y, m, 1);
+  if(period==='quarterly') return new Date(y, Math.floor(m/3)*3, 1);
+  if(period==='semiannual') return new Date(y, m<6?0:6, 1);
+  return new Date(y, 0, 1);
+}
+function spendInPeriod(period){
+  const start = periodStart(period);
+  return S.purchases.filter(p => new Date(p.date) >= start).reduce((a,p)=>a+Number(p.cost||0),0);
+}
+async function viewBudget(){
+  const periods = [['monthly','Mensual'],['quarterly','Trimestral'],['semiannual','Semestral'],['annual','Anual']];
+  view.innerHTML = `<span class="dymo">Tickets y topes</span><h1>Presupuesto sano</h1>
+    ${periods.map(([key,label]) => {
+      const spent = spendInPeriod(key), cap = S.budgets[key]||0;
+      return `<div class="ticket ${cap && spent>cap?'over':''}" style="margin-bottom:12px">
+        <div class="line"><span>${label.toUpperCase()}</span><span>${eur(spent)} / ${cap?eur(cap):'sin tope'}</span></div>
+        ${cap?`<div class="bar ${spent>cap?'over':''}" style="margin:6px 0"><i style="width:${Math.min(100,spent/cap*100)}%"></i></div>
+        <div class="line"><span>${spent>cap?'TE HAS PASADO':'Te quedan'}</span><span>${eur(Math.abs(cap-spent))}</span></div>`:''}
+      </div>`;
+    }).join('')}
+    <div class="obj"><h3 style="margin-top:0">Topes (€, 0 = sin tope)</h3>
+      <div class="grid2">${periods.map(([key,label])=>`<div><label>${label}</label>
+        <input type="number" min="0" step="1" id="cap-${key}" value="${S.budgets[key]||0}"></div>`).join('')}</div>
+      <button class="btn ghost small" id="cap-save" style="margin-top:10px">Guardar topes</button></div>
+    <h2>Registrar compra</h2>
+    <div class="obj">
+      <div class="seg" id="buy-kind"><button data-k="sellado" class="on">Producto sellado</button><button data-k="suelta">Carta suelta</button></div>
+      <label>Qué compraste</label><input id="buy-label" placeholder="ETB Dominio Delta, Charizard suelto…">
+      <div class="grid2"><div><label>Coste €</label><input id="buy-cost" type="number" step="0.01" min="0"></div>
+      <div><label>Fecha</label><input id="buy-date" type="date" value="${today()}"></div></div>
+      <div id="buy-warn"></div>
+      <button class="btn" id="buy-save" style="width:100%;margin-top:12px">Apuntar compra</button>
+    </div>
+    <h2>Historial</h2>
+    <div class="list">${[...S.purchases].reverse().slice(0,40).map(p=>`
+      <div class="list-item"><span class="grow"><b>${esc(p.label)}</b><br><span class="muted small">${esc(p.date)} · ${esc(p.kind)}</span></span>
+      <b>${eur(p.cost)}</b><button class="btn ghost small" data-delbuy="${esc(p.id)}">×</button></div>`).join('') || '<p class="muted">Sin compras registradas.</p>'}</div>
+    <h2>Aperturas</h2>
+    <div class="list">${[...S.openings].reverse().map(o=>`
+      <div class="ticket" style="margin-bottom:10px"><div class="line"><span>${esc(o.label)}</span><span>${esc(o.date)}</span></div>
+      <div class="line"><span>Coste / vendible repetidas</span><span>${eur(o.cost)} / ${eur(o.sellableValue)}</span></div>
+      <div class="line total"><span>Coste neto</span><span>${eur(o.cost-o.sellableValue)}</span></div>
+      <div class="line"><span>Nuevas para objetivos</span><span>${o.newForGoals}</span></div></div>`).join('') || '<p class="muted">Aún sin aperturas cerradas desde el escáner.</p>'}</div>
+    ${FOOTER}`;
+  $('#cap-save').addEventListener('click', () => {
+    for(const [key] of periods) S.budgets[key] = Number($('#cap-'+key).value)||0;
+    save(); toast('Topes guardados'); go('budget');
+  });
+  let kind = 'sellado';
+  $$('#buy-kind button').forEach(b => b.addEventListener('click', () => {
+    $$('#buy-kind button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); kind = b.dataset.k;
+  }));
+  const warn = () => {
+    const cost = Number($('#buy-cost').value)||0;
+    const over = periods.filter(([key]) => S.budgets[key] && spendInPeriod(key)+cost > S.budgets[key]);
+    $('#buy-warn').innerHTML = over.length
+      ? `<div class="sticky" style="margin-top:10px"><strong>Freno</strong>Con esta compra te pasas del tope ${over.map(([,l])=>l.toLowerCase()).join(', ')}. Tú decides, pero que conste.</div>` : '';
+  };
+  $('#buy-cost').addEventListener('input', warn);
+  $('#buy-save').addEventListener('click', () => {
+    const label = $('#buy-label').value.trim(), cost = Number($('#buy-cost').value)||0;
+    if(!label || cost<=0) return toast('Nombre y coste, por favor');
+    S.purchases.push({id:uid(), date:$('#buy-date').value||today(), kind, label, cost});
+    save(); toast('Compra apuntada'); go('budget');
+  });
+  $$('[data-delbuy]', view).forEach(b => b.addEventListener('click', () => {
+    S.purchases = S.purchases.filter(p=>p.id!==b.dataset.delbuy); save(); go('budget');
+  }));
+}
+
+/* ---------- MESA DE INTERCAMBIO ---------- */
+let trade = {give:[], receive:[]};
+async function viewTrade(){
+  const sum = side => side.reduce((a,i)=>a+(priceOf(i.cardId)||0),0);
+  const g = sum(trade.give), r = sum(trade.receive);
+  const diff = r - g;
+  const balanced = Math.max(g,r)===0 || Math.abs(diff) <= Math.max(g,r)*0.10;
+  const col = (side, title) => `<div><span class="dymo ${side==='give'?'red':'green'}">${title}</span>
+    <div class="list" style="margin-top:10px">${trade[side].map((i,idx)=>{
+      const card = cache['/cards/'+i.cardId] ? cache['/cards/'+i.cardId].d : {name:i.cardId};
+      return `<div class="list-item">${card.image?`<img src="${imgUrl(card)}">`:''}<span class="grow small"><b>${esc(card.name)}</b><br>
+        <span class="muted">~${eur(priceOf(i.cardId))}</span></span>
+        <button class="btn ghost small" data-rm="${side}:${idx}">×</button></div>`;
+    }).join('') || '<p class="muted small">Vacío</p>'}</div>
+    <button class="btn ghost small" data-add="${side}" style="width:100%;margin-top:8px">Añadir carta</button></div>`;
+  view.innerHTML = `<span class="dymo">Feria / intercambio</span><h1>Mesa de intercambio</h1>
+    <div class="balance ${balanced?'':'bad'}">DOY ${eur(g)} · RECIBO ${eur(r)}<br>
+      <span class="small">${balanced?'Trato equilibrado (±10%)':'Desequilibrio de ' + eur(Math.abs(diff)) + (diff>0?' a tu favor':' en tu contra')}</span></div>
+    <div class="trade-cols" style="margin-top:14px">${col('give','Lo que doy')}${col('receive','Lo que recibo')}</div>
+    <button class="btn" id="close-trade" style="width:100%;margin-top:16px" ${trade.give.length||trade.receive.length?'':'disabled'}>Cerrar trato y actualizar colección</button>
+    <p class="tiny muted">Precios de referencia EU. Al cerrar: salen tus cartas de la carpeta de cambios y entran las nuevas a la bandeja de triaje.</p>${FOOTER}`;
+  $$('[data-add]', view).forEach(b => b.addEventListener('click', () => {
+    const side = b.dataset.add;
+    pickCardSheet(async card => { trade[side].push({cardId:card.id}); closeSheet(); go('trade'); });
+  }));
+  $$('[data-rm]', view).forEach(b => b.addEventListener('click', () => {
+    const [side, idx] = b.dataset.rm.split(':'); trade[side].splice(Number(idx),1); go('trade');
+  }));
+  $('#close-trade').addEventListener('click', () => {
+    for(const i of trade.give){
+      const copy = S.copies.find(c => c.cardId===i.cardId && c.locationId==='loc-cambios') || S.copies.find(c=>c.cardId===i.cardId);
+      if(copy){ copy.qty--; if(copy.qty<=0) S.copies = S.copies.filter(c=>c.id!==copy.id); }
+    }
+    for(const i of trade.receive) addCopy(i.cardId, {source:'intercambio', treatment:'binder-sleeve'});
+    trade = {give:[], receive:[]};
+    save(); playTriage('hit'); toast('Trato cerrado. Colección actualizada.'); go('home');
+  });
+}
+
+/* ---------- KPIs / boletín / trackers ---------- */
+async function viewKpis(){
+  const {total, priced, unpriced} = collectionValue();
+  const snaps = S.snapshots;
+  const last = snaps[snaps.length-1], prev = snaps[snaps.length-2];
+  view.innerHTML = `<span class="dymo">Boletín dominical</span><h1>Valor y movimientos</h1>
+    <div class="obj"><span class="dymo amber">Valor de referencia</span>
+      <div class="kpi-num">~${eur(total)}</div>
+      <p class="small muted">${priced} cartas con precio · ${unpriced} sin precio. Referencia EU, no es dinero en mano.</p>
+      ${last&&prev?`<p>Semana: <b class="${last.total-prev.total>=0?'up':'down'}">${last.total-prev.total>=0?'+':''}${eur(last.total-prev.total)}</b></p>`:''}
+      <button class="btn ghost small" id="refresh-prices">Refrescar precios ahora</button></div>
+    <h2>Mayores movimientos (último snapshot)</h2>
+    <div class="list">${last && last.topMovers && last.topMovers.length ? last.topMovers.map(m=>{
+      const card = cache['/cards/'+m.cardId] ? cache['/cards/'+m.cardId].d : {name:m.cardId};
+      return `<button class="list-item" data-card="${esc(m.cardId)}"><span class="grow"><b>${esc(card.name)}</b></span>
+        <span class="${m.to>=m.from?'up':'down'}">${eur(m.from)} → ${eur(m.to)}</span></button>`;
+    }).join('') : '<p class="muted small">Sin movimientos registrados todavía. El snapshot semanal se guarda solo.</p>'}</div>
+    <h2>Historial semanal</h2>
+    <div class="list">${[...snaps].reverse().map(s=>`<div class="list-item"><span class="grow">${esc(s.date)}</span><b>~${eur(s.total)}</b></div>`).join('') || '<p class="muted small">Primer snapshot al abrir con cartas.</p>'}</div>
+    <h2>Trackers de precio</h2>
+    <p class="small muted">Se comprueban al abrir la app (sin servidor no hay avisos en segundo plano ni stock en tiempo real).</p>
+    <div class="list">${S.trackers.map(t=>{
+      const p = priceOf(t.cardId);
+      return `<div class="list-item"><span class="grow"><b>${esc(t.label)}</b><br>
+        <span class="muted small">objetivo ${eur(t.targetPrice)} · ahora ${p!=null?'~'+eur(p):'sin precio'}</span></span>
+        ${p!=null && p<=t.targetPrice?'<span class="dymo green">A precio</span>':''}
+        <button class="btn ghost small" data-deltrack="${esc(t.id)}">×</button></div>`;
+    }).join('') || '<p class="muted small">Sin trackers. Créalo desde el detalle de una carta.</p>'}</div>
+    <h2>Lista de compra</h2>
+    <div class="list">${S.wishlist.map((w,i)=>{
+      const card = cache['/cards/'+w.cardId] ? cache['/cards/'+w.cardId].d : {name:w.cardId};
+      const p = priceOf(w.cardId);
+      return `<div class="list-item"><span class="grow"><b>${esc(card.name)}</b><br>
+        <span class="muted small">máx. ${eur(w.maxPrice)} · ahora ${p!=null?'~'+eur(p):'—'}</span></span>
+        <button class="btn ghost small" data-delwish="${i}">×</button></div>`;
+    }).join('') || '<p class="muted small">Vacía.</p>'}</div>${FOOTER}`;
+  bindCardTiles(view);
+  $('#refresh-prices').addEventListener('click', async ev => {
+    ev.target.disabled = true; ev.target.textContent = 'Refrescando…';
+    await refreshOwnedPrices(); S.meta.lastPriceCheck = Date.now(); save(); go('kpis');
+  });
+  $$('[data-deltrack]', view).forEach(b => b.addEventListener('click', () => {
+    S.trackers = S.trackers.filter(t=>t.id!==b.dataset.deltrack); save(); go('kpis');
+  }));
+  $$('[data-delwish]', view).forEach(b => b.addEventListener('click', () => {
+    S.wishlist.splice(Number(b.dataset.delwish),1); save(); go('kpis');
+  }));
+}
+
+/* ---------- MÁS / AJUSTES / DATOS / DRIVE ---------- */
+async function viewMore(){
+  view.innerHTML = `<span class="dymo">La mesa, por detrás</span><h1>Más</h1>
+    <div class="list">
+      <button class="list-item" data-go="kpis"><span class="grow"><b>Boletín y KPIs</b><br><span class="muted small">Valor, movimientos, trackers, lista de compra</span></span>›</button>
+      <button class="list-item" data-go="trade"><span class="grow"><b>Mesa de intercambio</b><br><span class="muted small">Balanza de precios para ferias y amigos</span></span>›</button>
+      <button class="list-item" data-go="loupe"><span class="grow"><b>Lupa de centrado</b><br><span class="muted small">Inspección honesta, techo teórico</span></span>›</button>
+      <button class="list-item" data-go="tray"><span class="grow"><b>Bandeja de triaje</b><br><span class="muted small">Cartas sin archivar</span></span>›</button>
+    </div>
+    <h2>Ajustes</h2>
+    <div class="obj">
+      <label>Idioma por defecto de tus cartas</label>
+      <select id="set-lang">${['es','en','ja','fr','de','it','pt'].map(l=>`<option value="${l}" ${l===S.settings.lang?'selected':''}>${l.toUpperCase()}</option>`).join('')}</select>
+      <div class="checkrow"><input type="checkbox" id="set-sound" ${S.settings.sound?'checked':''}>
+        <label for="set-sound" style="margin:0">Sonidos de triaje y vibración</label></div>
+      <h3>IA con tu clave (BYOK, solo si la pides)</h3>
+      <label>Proveedor</label><select id="byok-provider">
+        ${[['gemini','Gemini'],['openai','OpenAI'],['claude','Claude'],['openrouter','OpenRouter']].map(([v,l])=>`<option value="${v}" ${v===S.settings.byokProvider?'selected':''}>${l}</option>`).join('')}</select>
+      <label>Tu API key (se guarda solo en este móvil, nunca sale salvo a tu proveedor)</label>
+      <input id="byok-key" type="password" placeholder="Pega tu clave" value="${esc(S.settings.byokKey)}" autocomplete="off">
+      <button class="btn ghost small" id="settings-save" style="margin-top:10px">Guardar ajustes</button>
+    </div>
+    <h2>Tus datos</h2>
+    <div class="obj">
+      <p class="small muted">Offline-first: todo vive en este móvil. Exporta cuando quieras; nadie te secuestra la colección.</p>
+      <div class="row wrap">
+        <button class="btn ghost small" id="exp-json">Exportar JSON</button>
+        <button class="btn ghost small" id="exp-csv">Exportar CSV</button>
+        <label class="btn ghost small" style="margin:0">Importar JSON<input type="file" id="imp-json" accept="application/json" hidden></label>
+      </div>
+      <h3>Google Drive (tu nube)</h3>
+      <p class="small muted">${S.settings.driveClientId
+        ? 'Client ID configurado. La copia va a la carpeta oculta de la app en tu Drive.'
+        : 'Sin Client ID de Google: la app funciona 100% local. Para sincronizar, crea un OAuth Client ID web en Google Cloud (Drive API, scope drive.appdata) y pégalo aquí.'}</p>
+      <label>OAuth Client ID</label>
+      <input id="drive-client" placeholder="xxxx.apps.googleusercontent.com" value="${esc(S.settings.driveClientId)}">
+      <div class="row wrap" style="margin-top:10px">
+        <button class="btn ghost small" id="drive-save-client">Guardar Client ID</button>
+        <button class="btn small" id="drive-up" ${S.settings.driveClientId?'':'disabled'}>Subir copia a Drive</button>
+        <button class="btn ghost small" id="drive-down" ${S.settings.driveClientId?'':'disabled'}>Bajar copia de Drive</button>
+      </div>
+      <p class="tiny muted" id="drive-status">${S.meta.dirty && S.settings.driveClientId ? 'Copia pendiente de subir.' : ''}</p>
+    </div>${FOOTER}`;
+  $$('[data-go]', view).forEach(b => b.addEventListener('click', () => go(b.dataset.go)));
+  $('#settings-save').addEventListener('click', () => {
+    S.settings.lang = $('#set-lang').value;
+    S.settings.sound = $('#set-sound').checked;
+    S.settings.byokProvider = $('#byok-provider').value;
+    S.settings.byokKey = $('#byok-key').value.trim();
+    save(); toast('Ajustes guardados');
+  });
+  $('#exp-json').addEventListener('click', () => download('triaje-coleccion.json', JSON.stringify(S, null, 2), 'application/json'));
+  $('#exp-csv').addEventListener('click', async () => {
+    const rows = [['cardId','nombre','expansion','numero','cantidad','idioma','variante','estado','ubicacion','pagina','hueco','tratamiento','precio_ref_eur']];
+    for(const c of S.copies){
+      const card = cache['/cards/'+c.cardId] ? cache['/cards/'+c.cardId].d : {};
+      const loc = S.locations.find(l=>l.id===c.locationId);
+      rows.push([c.cardId, card.name||'', card.set?card.set.name:'', card.localId||'', c.qty, c.lang, c.variant, c.condition,
+        loc?loc.name:'bandeja', c.page||'', c.slot||'', c.treatment||'', priceOf(c.cardId,c.variant) ?? '']);
+    }
+    download('triaje-coleccion.csv', rows.map(r=>r.map(x=>`"${String(x).replace(/"/g,'""')}"`).join(',')).join('\n'), 'text/csv');
+  });
+  $('#imp-json').addEventListener('change', async e => {
+    const file = e.target.files[0]; if(!file) return;
+    try{
+      const data = JSON.parse(await file.text());
+      if(!data.copies) throw new Error('Formato no reconocido');
+      S = Object.assign(defaultState(), data); save(); toast('Copia importada'); go('home');
+    }catch(err){ toast('Importación fallida: ' + err.message); }
+  });
+  $('#drive-save-client').addEventListener('click', () => {
+    S.settings.driveClientId = $('#drive-client').value.trim(); save(); renderSyncPill(); go('more');
+  });
+  $('#drive-up').addEventListener('click', () => driveSync('up'));
+  $('#drive-down').addEventListener('click', () => driveSync('down'));
+}
+function download(name, content, type){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([content], {type}));
+  a.download = name; a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+}
+/* Drive appDataFolder con Google Identity Services (token 1 h, offline-first) */
+let driveToken = null;
+function driveAuth(){
+  return new Promise((resolve, reject) => {
+    if(driveToken) return resolve(driveToken);
+    if(!window.google || !google.accounts) return reject(new Error('Google Identity aún cargando o sin conexión'));
+    const client = google.accounts.oauth2.initTokenClient({
+      client_id: S.settings.driveClientId,
+      scope: 'https://www.googleapis.com/auth/drive.appdata',
+      callback: resp => {
+        if(resp.error) reject(new Error(resp.error));
+        else { driveToken = resp.access_token; setTimeout(()=>driveToken=null, 55*60*1000); resolve(driveToken); }
+      },
+    });
+    client.requestAccessToken();
+  });
+}
+async function driveSync(dir){
+  const status = $('#drive-status');
+  try{
+    if(status) status.textContent = 'Conectando con tu Drive…';
+    const token = await driveAuth();
+    const headers = {Authorization:'Bearer ' + token};
+    const listRes = await fetch("https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=name='triaje.json'&fields=files(id,modifiedTime)", {headers});
+    if(!listRes.ok) throw new Error('Drive ' + listRes.status);
+    const list = await listRes.json();
+    const fileId = list.files && list.files[0] && list.files[0].id;
+    if(dir === 'up'){
+      const body = JSON.stringify(S);
+      const meta = {name:'triaje.json', parents:['appDataFolder']};
+      const form = new FormData();
+      form.append('metadata', new Blob([JSON.stringify(meta)], {type:'application/json'}));
+      form.append('file', new Blob([body], {type:'application/json'}));
+      const url = fileId
+        ? `https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=multipart`
+        : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
+      const r = await fetch(url, {method: fileId?'PATCH':'POST', headers, body:form});
+      if(!r.ok) throw new Error('Subida ' + r.status);
+      S.meta.dirty = false; save(); S.meta.dirty = false; localStorage.setItem(LS_KEY, JSON.stringify(S));
+      renderSyncPill();
+      if(status) status.textContent = 'Copia subida a tu Drive ' + new Date().toLocaleTimeString('es-ES');
+      toast('Copia en tu Drive');
+    } else {
+      if(!fileId) throw new Error('No hay copia en Drive todavía');
+      const r = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {headers});
+      if(!r.ok) throw new Error('Descarga ' + r.status);
+      const data = await r.json();
+      if(!confirm('Esto sustituye tus datos locales por la copia de Drive. ¿Seguir?')) return;
+      S = Object.assign(defaultState(), data);
+      S.meta.dirty = false; localStorage.setItem(LS_KEY, JSON.stringify(S));
+      renderSyncPill(); toast('Copia bajada de Drive'); go('home');
+    }
+  }catch(e){
+    if(status) status.textContent = 'Drive: ' + e.message + '. Tus datos siguen a salvo en el móvil.';
+    toast('Drive no disponible: ' + e.message);
+  }
+}
+
+/* ---------- arranque ---------- */
+const VIEWS = {home:viewHome, explore:viewExplore, serie:viewSerie, set:viewSet, goals:viewGoals, goal:viewGoal,
+  binders:viewBinders, binder:viewBinder, tray:viewTray, scan:viewScan, loupe:viewLoupe,
+  budget:viewBudget, trade:viewTrade, kpis:viewKpis, more:viewMore};
+renderSyncPill();
+go('home');
+if('serviceWorker' in navigator && location.protocol.startsWith('http')){
+  navigator.serviceWorker.register('sw.js').catch(()=>{});
+}
