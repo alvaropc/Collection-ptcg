@@ -31,3 +31,32 @@ for(const [input, want] of cases){
 const dr = parseCardCode('DR 026/103');
 assert.equal(dr.number,'026'); assert.equal(dr.total,103); // DR se desambigua por total: DLR=/103, DRI=/182
 console.log(`ocr-parse: ${ok}/${cases.length} OK + total`);
+
+// --- Regresión Kyogre→Vespiquen (prueba real 25-12-2026) ---
+const {nameVerdict, acceptanceVerdict} = new Function(pure + '; return {nameVerdict, acceptanceVerdict};')();
+// ruido de franja sin total ya no inventa código+número
+assert.equal(parseCardCode('LN I'), null);
+assert.equal(parseCardCode('OR LOO'), null);
+assert.equal(parseCardCode('WATERFALL 40'), null);
+// DLR 007 parsea (código exacto, sin total) pero SIN nombre que encaje no se acepta
+const vespi = parseCardCode('DLR 007');
+assert.equal(vespi.number, '007'); assert.equal(vespi.total, null);
+assert.equal(acceptanceVerdict({codeExact:true, hasTotal:false, name:'unreadable'}), null);
+assert.equal(acceptanceVerdict({codeExact:true, hasTotal:false, name:'mismatch'}), null);
+// nombre leído Kyogre contra candidata Vespiquen = mismatch; contra Kyogre = match (también partido)
+assert.equal(nameVerdict('sc Kyogre', 'Vespiquen'), 'mismatch');
+assert.equal(nameVerdict('sc Kyogre', 'Kyogre'), 'match');
+assert.equal(nameVerdict('BASIC Kyo re', 'Kyogre'), 'match');
+assert.equal(nameVerdict('BASIC', 'Kyogre'), 'unreadable');
+assert.equal(nameVerdict('', 'Kyogre'), 'unreadable');
+assert.equal(nameVerdict('Mega-Rayquaza ex', 'Mega-Rayquaza ex'), 'match');
+assert.equal(nameVerdict('Flabebe', 'Flabébé'), 'match');
+// matriz de aceptación
+assert.equal(acceptanceVerdict({codeExact:true, totalExact:true, hasTotal:true, name:'match'}), 'alta');
+assert.equal(acceptanceVerdict({codeCorrected:true, totalExact:true, hasTotal:true, name:'match'}), 'alta');
+assert.equal(acceptanceVerdict({codeExact:true, totalExact:true, hasTotal:true, name:'unreadable'}), 'media');
+assert.equal(acceptanceVerdict({codeCorrected:true, totalExact:true, hasTotal:true, name:'unreadable', unique:true}), 'media');
+assert.equal(acceptanceVerdict({codeCorrected:true, totalExact:true, hasTotal:true, name:'unreadable', unique:false}), null);
+assert.equal(acceptanceVerdict({codeExact:true, totalExact:true, hasTotal:true, name:'mismatch'}), null);
+assert.equal(acceptanceVerdict({codeExact:true, hasTotal:false, name:'match'}), 'alta');
+console.log('regresión Vespiquen + nombre + aceptación: OK');

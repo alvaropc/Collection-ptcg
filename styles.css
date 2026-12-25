@@ -228,3 +228,42 @@ main{padding:14px;max-width:980px;margin:0 auto}
 @media (prefers-reduced-motion:reduce){
   #capture-fx.run .fx-sweep,#capture-fx.run .fx-ring,#capture-fx.run .fx-flash,.triage-tag{animation-duration:.01s}
 }
+
+/* bola de captura propia sobre la cámara: cápsula bicolor, balanceo al buscar */
+#capture-ball{position:absolute;left:50%;top:42%;width:88px;height:88px;margin:-44px 0 0 -44px;
+  border-radius:50%;pointer-events:none;z-index:4;
+  box-shadow:0 14px 28px rgba(0,0,0,.55),inset -10px -12px 24px rgba(0,0,0,.35),inset 8px 10px 18px rgba(255,255,255,.35);
+  background:linear-gradient(to bottom,#c93a32 0 46%,#2b2f36 46% 54%,#f2ead8 54% 100%);
+  transform-origin:50% 78%}
+#capture-ball::after{content:"";position:absolute;left:16%;top:10%;width:34%;height:20%;
+  border-radius:50%;background:rgba(255,255,255,.5);filter:blur(3px);transform:rotate(-24deg)}
+#capture-ball .ball-band{position:absolute;left:0;right:0;top:46%;height:8%;background:#22262d}
+#capture-ball .ball-btn{position:absolute;left:50%;top:50%;width:30px;height:30px;margin:-15px 0 0 -15px;
+  border-radius:50%;background:radial-gradient(circle at 38% 34%,#fff,#cfd6df 55%,#8a94a6);
+  border:4px solid #22262d;box-shadow:0 0 0 2px rgba(255,255,255,.25)}
+#capture-ball.searching{animation:ball-wobble 1.36s ease-in-out infinite}
+#capture-ball.searching .ball-btn{animation:ball-glow 1.36s ease-in-out infinite}
+#capture-ball.captured{animation:ball-caught .8s cubic-bezier(.2,1.4,.4,1)}
+#capture-ball.captured .ball-btn{background:radial-gradient(circle at 38% 34%,#eafff1,#57c785 60%,#2e7d4f)}
+#capture-ball.ball-hit .ball-btn{background:radial-gradient(circle at 38% 34%,#fff6da,#e8b13c 60%,#9a7014)}
+#capture-ball.ball-bulk{filter:grayscale(.55) brightness(.85)}
+#capture-ball.idle{opacity:.45}
+@keyframes ball-wobble{
+  0%,100%{transform:rotate(0deg) translateY(0)}
+  12%{transform:rotate(-17deg) translateY(2px)}
+  26%{transform:rotate(15deg) translateY(2px)}
+  40%{transform:rotate(-11deg) translateY(1px)}
+  52%{transform:rotate(7deg)}
+  62%,88%{transform:rotate(0deg)}}
+@keyframes ball-glow{0%,55%,100%{box-shadow:0 0 0 2px rgba(255,255,255,.25)}
+  20%,42%{box-shadow:0 0 18px 5px rgba(255,214,90,.85)}}
+@keyframes ball-caught{0%{transform:scale(1.18) rotate(-6deg)}
+  35%{transform:scale(.92) rotate(4deg)}60%{transform:scale(1.05)}
+  100%{transform:scale(1) rotate(0)}}
+.scan-mute{position:absolute;top:10px;right:10px;z-index:5;width:44px;height:44px;border-radius:50%;
+  background:rgba(16,19,24,.78);border:1px solid var(--line);display:grid;place-items:center}
+.scan-mute svg{width:22px;height:22px;fill:none;stroke:#f2ead8;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.scan-mute.muted-off svg{stroke:#8a94a6}
+@media (prefers-reduced-motion:reduce){
+  #capture-ball.searching,#capture-ball.captured{animation-duration:.01s;animation-iteration-count:1}
+}

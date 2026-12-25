@@ -175,14 +175,143 @@ function sweepTone(f0, f1, dur){
   g.gain.exponentialRampToValueAtTime(.0001, ctx.currentTime + dur + .05);
   o.connect(g).connect(ctx.destination); o.start(); o.stop(ctx.currentTime + dur + .1);
 }
-function playTriage(kind){
-  if(!S.settings.sound) return;
+/* Sonido de captura propio: el usuario puede subir su archivo (mp3/wav) y
+   vive SOLO en su navegador (IndexedDB). Nunca se distribuye con la app. */
+const customAudio = {capture:null, wobble:null, loaded:false};
+function audioDb(){
+  return new Promise((res, rej) => {
+    const rq = indexedDB.open('triaje-audio', 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('files');
+    rq.onsuccess = () => res(rq.result);
+    rq.onerror = () => rej(rq.error);
+  });
+}
+async function audioStore(op, key, blob){
+  const db = await audioDb();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('files', op === 'get' ? 'readonly' : 'readwrite');
+    const st = tx.objectStore('files');
+    const rq = op === 'get' ? st.get(key) : op === 'put' ? st.put(blob, key) : st.delete(key);
+    rq.onsuccess = () => res(rq.result);
+    rq.onerror = () => rej(rq.error);
+  });
+}
+async function loadCustomAudio(){
+  if(customAudio.loaded) return customAudio;
+  customAudio.loaded = true;
+  for(const key of ['capture','wobble']){
+    try{
+      const blob = await audioStore('get', key);
+      if(blob) customAudio[key] = await ac().decodeAudioData(await blob.arrayBuffer());
+    }catch(e){ /* sin archivo propio: sintetizado */ }
+  }
+  return customAudio;
+}
+async function setCustomAudio(key, file){
+  if(!file) return;
+  await audioStore('put', key, file);
+  customAudio[key] = await ac().decodeAudioData(await file.arrayBuffer());
+}
+async function clearCustomAudio(key){
+  await audioStore('delete', key);
+  customAudio[key] = null;
+}
+function playBuffer(buf, {gain=.8, loop=false} = {}){
+  const ctx = ac(), src = ctx.createBufferSource(), g = ctx.createGain();
+  src.buffer = buf; src.loop = loop; g.gain.value = gain;
+  src.connect(g).connect(ctx.destination); src.start();
+  return src;
+}
+/* Balanceo mientras busca: clic suave rítmico (tick agudo + golpe grave
+   corto), sincronizado a ojo con el balanceo de la bola. Si hay archivo
+   propio de balanceo, suena en bucle a volumen discreto. */
+let wobbleTimer = null, wobbleSrc = null, wobbleTick = 0;
+/* Nota chiptune: onda cuadrada/triangular, envolvente cortísima. */
+function chip(freq, t0, dur, {type='square', gain=.1, slideTo=null} = {}){
+  const ctx = ac(), o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, ctx.currentTime + t0);
+  if(slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, ctx.currentTime + t0 + dur);
+  f.type = 'lowpass'; f.frequency.value = 5200;
+  g.gain.setValueAtTime(gain, ctx.currentTime + t0);
+  g.gain.exponentialRampToValueAtTime(.0001, ctx.currentTime + t0 + dur);
+  o.connect(f).connect(g).connect(ctx.destination);
+  o.start(ctx.currentTime + t0); o.stop(ctx.currentTime + t0 + dur + .03);
+}
+function thock(t0, pitch, gain){
+  const ctx = ac(), o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(pitch, ctx.currentTime + t0);
+  o.frequency.exponentialRampToValueAtTime(Math.max(60, pitch*.45), ctx.currentTime + t0 + .1);
+  f.type = 'lowpass'; f.frequency.value = 800;
+  g.gain.setValueAtTime(0, ctx.currentTime + t0);
+  g.gain.linearRampToValueAtTime(gain, ctx.currentTime + t0 + .01);
+  g.gain.exponentialRampToValueAtTime(.0001, ctx.currentTime + t0 + .13);
+  o.connect(f).connect(g).connect(ctx.destination);
+  o.start(ctx.currentTime + t0); o.stop(ctx.currentTime + t0 + .16);
+}
+function wobbleClick(){
+  const side = wobbleTick++ % 2;
+  chip(side ? 1175 : 1047, 0, .035, {gain:.035});       // tick
+  thock(.015, side ? 215 : 185, .12);                    // golpe grave de la bola
+}
+function startWobble(){
+  if(!S.settings.sound || wobbleTimer || wobbleSrc) return;
   try{
-    if(kind === 'new'){ noiseBurst(.06, 5200, .3); sweepTone(500, 1400, .22); tone(660, .16, .3); tone(990, .24, .45); navigator.vibrate && navigator.vibrate([15,40,30]); }
-    else if(kind === 'hit'){ noiseBurst(.07, 5200, .3); [880,1174,1568].forEach((f,i)=>tone(f, i*.07, .4, 'triangle', .16)); navigator.vibrate && navigator.vibrate(90); }
-    else { noiseBurst(.12, 300, .35); navigator.vibrate && navigator.vibrate(12); }
+    ac();
+    if(customAudio.wobble){ wobbleSrc = playBuffer(customAudio.wobble, {gain:.5, loop:true}); return; }
+    wobbleClick();
+    wobbleTimer = setInterval(() => { if(S.settings.sound) wobbleClick(); }, 680);
   }catch(e){}
 }
+function stopWobble(){
+  if(wobbleTimer){ clearInterval(wobbleTimer); wobbleTimer = null; }
+  if(wobbleSrc){ try{ wobbleSrc.stop(); }catch(e){} wobbleSrc = null; }
+}
+/* Captura sintetizada original, espíritu chiptune: clic de cierre, tres
+   balanceos con clic grave decreciente y destello final con arpegio
+   ascendente brillante. Hit: arpegio alegre de 4 notas. Bulk: golpe seco.
+   Ninguna melodía registrada: notas y ritmo propios. */
+function playCapture(kind){
+  stopWobble();
+  if(!S.settings.sound) return;
+  try{
+    ac();
+    if(customAudio.capture && kind !== 'bulk'){
+      playBuffer(customAudio.capture, {gain:.9});
+      navigator.vibrate && navigator.vibrate(kind === 'hit' ? [30,40,60] : [15,40,30]);
+      return;
+    }
+    if(kind === 'bulk'){
+      thock(0, 150, .3); noiseBurst(.1, 300, .3);
+      chip(196, .03, .12, {type:'triangle', gain:.1, slideTo:147});
+      navigator.vibrate && navigator.vibrate(12);
+      return;
+    }
+    // clic de cierre
+    noiseBurst(.04, 6000, .28);
+    chip(1568, 0, .05, {gain:.09, slideTo:784});
+    thock(.01, 320, .18);
+    // tres balanceos, cada vez más flojos
+    [[.2, 240, .2], [.56, 215, .15], [.92, 195, .1]].forEach(([t, p, gn]) => {
+      chip(1047, t, .03, {gain:.04});
+      thock(t + .015, p, gn);
+    });
+    // destello final: arpegio ascendente brillante + acorde suave
+    [1319, 1568, 1976, 2637].forEach((f,i) => chip(f, 1.28 + i*.07, .34, {gain:.085}));
+    [659, 988].forEach(f => tone(f, 1.28, .7, 'triangle', .09));
+    chip(3520, 1.56, .4, {gain:.04});
+    if(kind === 'hit'){
+      // objeto obtenido: arpegio alegre de 4 notas con armonía
+      [1047, 1319, 1568, 2093].forEach((f,i) => {
+        chip(f, 1.62 + i*.09, .42, {gain:.1});
+        chip(f/2, 1.62 + i*.09, .42, {type:'triangle', gain:.07});
+      });
+    }
+    navigator.vibrate && navigator.vibrate(kind === 'hit' ? [30,40,60] : [15,40,30]);
+  }catch(e){}
+}
+function playTriage(kind){ playCapture(kind); }
 function playPlastic(){ if(!S.settings.sound) return; try{ noiseBurst(.14, 1800, .12); }catch(e){} }
 
 /* ---------- UI base ---------- */
@@ -226,6 +355,7 @@ function renderTabbar(){
 }
 function go(name, params={}){
   stopCamera();
+  stopWobble();
   route = {name, params};
   renderTabbar();
   const fn = VIEWS[name] || VIEWS.home;
@@ -1073,27 +1203,84 @@ function ocrNum(s){ return s.replace(/[OQ]/g,'0').replace(/[IL|]/g,'1').replace(
 function ocrCode(s){ return s.replace(/0/g,'O').replace(/1/g,'I').replace(/5/g,'S').replace(/8/g,'B'); }
 function parseCardCode(text, knownCodes){
   if(!text) return null;
+  const known = (knownCodes && knownCodes.length ? knownCodes : KNOWN_SET_CODES).map(c=>String(c).toUpperCase());
   const t = ' ' + String(text).toUpperCase().replace(/[^A-Z0-9/\s-]/g,' ').replace(/\s+/g,' ') + ' ';
   const NUM = '[0-9OQILSBZ]{1,3}';
   const patterns = [
     // DLR EN 026/103 · DLR 026/103 · DLR-026/103 · DLR026/103
     new RegExp('\\b([A-Z]{2,5}|[A-Z][A-Z0-9]{2,4})\\s*(?:EN|ES)?\\s*[- ]?\\s*(' + NUM + ')\\s*/\\s*(' + NUM + ')\\b'),
-    // DLR 026 (sin total) — exige separador para no confundir con palabras
+    // DLR 026 (sin total) — solo con código conocido exacto: sin total no hay
+    // desambiguación y el ruido de la franja (debilidad, ilustrador, copyright)
+    // inventaba códigos+números que resolvían a otra carta (Kyogre→Vespiquen).
     new RegExp('\\b([A-Z]{2,5}|[A-Z][A-Z0-9]{2,4})\\s+(?:EN|ES\\s+)?(' + NUM + ')\\b'),
   ];
-  for(const re of patterns){
-    for(const m of t.matchAll(new RegExp(re.source,'g'))){
-      const code = ocrCode(m[1]);
-      if(!/[A-Z]/.test(code)) continue;
-      if(['EN','ES','HP','EX','GX','VMAX','VSTAR'].includes(code)) continue;
+  for(let pi=0; pi<patterns.length; pi++){
+    for(const m of t.matchAll(new RegExp(patterns[pi].source,'g'))){
+      const rawCode = ocrCode(m[1]);
+      if(!/[A-Z]/.test(rawCode)) continue;
+      if(['EN','ES','HP','EX','GX','VMAX','VSTAR'].includes(rawCode)) continue;
+      if(!/\d/.test(m[2])) continue; // el número debe traer algún dígito real, no solo letras parecidas
       const num = ocrNum(m[2]);
       if(!/^\d{1,3}$/.test(num)) continue;
-      return {code:fixSetCode(code, knownCodes), number:num.padStart(3,'0'), total:m[3]?parseInt(ocrNum(m[3]),10):null, raw:m[0].trim()};
+      const codeExact = known.includes(rawCode);
+      if(pi === 1 && !codeExact) continue; // sin total: código exacto o nada
+      const code = fixSetCode(rawCode, known);
+      return {code, rawCode, codeExact, codeCorrected: code !== rawCode,
+        number:num.padStart(3,'0'), total:m[3]?parseInt(ocrNum(m[3]),10):null, raw:m[0].trim()};
     }
   }
   // Solo número/total (para pre-rellenar el fallback manual)
   const only = t.match(new RegExp('\\b(' + NUM + ')\\s*/\\s*(' + NUM + ')\\b'));
   if(only && /\d/.test(only[1])) return {code:null, number:ocrNum(only[1]).padStart(3,'0'), total:parseInt(ocrNum(only[2]),10), raw:only[0].trim()};
+  return null;
+}
+/* --- verificación cruzada por nombre (franja superior) --- */
+const NAME_STOP = new Set(['basic','basico','stage','fase','hp','ps','evolves','evoluciona','from','de','ex','v','vmax','vstar','gx','mega','the','and']);
+function normName(s){
+  return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
+}
+function nameTokens(s){
+  return normName(s).split(' ').filter(w => w.length >= 3 && !NAME_STOP.has(w));
+}
+function lev(a,b){
+  const m=a.length, n=b.length; if(!m) return n; if(!n) return m;
+  let prev = Array.from({length:n+1},(_,j)=>j);
+  for(let i=1;i<=m;i++){ const cur=[i];
+    for(let j=1;j<=n;j++) cur[j] = Math.min(prev[j]+1, cur[j-1]+1, prev[j-1]+(a[i-1]===b[j-1]?0:1));
+    prev = cur; }
+  return prev[n];
+}
+function tokenSimilar(a,b){
+  if(a === b) return true;
+  if(a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a))) return true;
+  const d = lev(a,b), max = Math.max(a.length,b.length);
+  return max >= 4 && d <= Math.max(1, Math.floor(max/4));
+}
+/* 'match' | 'mismatch' | 'unreadable' comparando el texto OCR de la franja
+   superior con el nombre de la carta candidata. El nombre puede venir
+   partido por el OCR («Kyo re»), así que también se compara sin espacios. */
+function nameVerdict(readText, cardName){
+  const cardToks = nameTokens(cardName);
+  if(!cardToks.length) return 'unreadable';
+  const readToks = nameTokens(readText);
+  const joined = normName(readText).split(' ')
+    .filter(w => w.length >= 2 && !NAME_STOP.has(w)).join('');
+  for(const ct of cardToks){
+    if(joined.includes(ct) || tokenSimilar(joined, ct)) return 'match';
+    if(readToks.some(rt => tokenSimilar(rt, ct))) return 'match';
+  }
+  // ¿Se leyó algo con pinta de nombre? Token largo con vocales o especie conocida.
+  const plausible = readToks.some(w => w.length >= 4 && /[aeiou]/.test(w));
+  return plausible ? 'mismatch' : 'unreadable';
+}
+/* Decisión de aceptación. Nunca una carta equivocada como capturada:
+   nombre que no encaja = rechazo siempre; sin nombre legible solo se
+   acepta código+total exactos (confianza media). */
+function acceptanceVerdict({codeExact=false, codeCorrected=false, totalExact=false, hasTotal=false, name='unreadable', unique=true} = {}){
+  if(name === 'mismatch') return null;
+  if(name === 'match') return (codeExact || totalExact) ? 'alta' : 'media';
+  if(totalExact && unique && (codeExact || codeCorrected)) return 'media';
   return null;
 }
 /* OCR-PURE-END */
@@ -1113,15 +1300,36 @@ async function ensureSetCodeMap(){
   return setCodeMap;
 }
 async function resolveCode(code, number, total){
+  const r = await resolveCandidate(code, number, total);
+  return r ? r.card : null;
+}
+async function resolveCandidate(code, number, total){
   if(!code) return null;
   const map = await ensureSetCodeMap();
   const setId = map[code];
   if(!setId) return null;
   const set = await getSet(setId);
+  const official = set.cardCount && set.cardCount.official;
   // El total impreso (026/103) desambigua códigos mal leídos: DLR es /103, DRI es /182.
-  if(total && set.cardCount && set.cardCount.official && set.cardCount.official !== total) return null;
-  const card = set.cards.find(c => c.localId === number || parseInt(c.localId,10) === parseInt(number,10));
-  return card ? getCard(card.id) : null;
+  if(total && official && official !== total) return null;
+  const brief = set.cards.find(c => c.localId === number || parseInt(c.localId,10) === parseInt(number,10));
+  if(!brief) return null;
+  const card = await getCard(brief.id);
+  return {card, totalExact: !!(total && official && official === total), official: official || null};
+}
+/* Nombre en inglés de la candidata (la carta impresa puede ir en inglés y
+   el catálogo en español: entrenadores y energías cambian de nombre). */
+async function cardNameEn(id){
+  const key = '/en/cards/' + id;
+  if(cache[key]) return cache[key].d;
+  try{
+    const res = await fetch('https://api.tcgdex.net/v2/en/cards/' + encodeURIComponent(id));
+    if(!res.ok) return null;
+    const d = await res.json();
+    cache[key] = {t: Date.now(), d: d.name || null};
+    saveCache();
+    return d.name || null;
+  }catch(e){ return null; }
 }
 /* Geometría compartida guía↔recorte. La guía CSS es inset:6% 12% sobre el
    escenario 3/4 y la franja OCR es su 14% inferior:
@@ -1199,58 +1407,100 @@ function preprocess(canvas, mode){
   ctx.putImageData(img,0,0);
   return canvas;
 }
-/* Multi-intento: franja, esquina inferior izquierda ampliada y ambas
-   rotadas 180° (carta del revés), cruzadas con preprocesado y PSM.
-   Para en cuanto un intento parsea y resuelve a una carta real. */
-async function ocrScan(videoEl, onProgress){
+/* Multi-intento con verificación cruzada por nombre. Cada código leído
+   genera candidatas (código exacto y, si hay total, vecinos a distancia 1);
+   una candidata solo se acepta si el nombre de la franja superior encaja
+   con ella, o si código+total son exactos y únicos (confianza media).
+   Antes ganaba la primera que resolvía: un número mal leído sin total
+   convertía un Kyogre DLR 026 en Vespiquen DLR 007. */
+async function ocrScan(videoEl, onProgress, opts = {}){
   if(!videoEl.videoWidth) throw new Error('Cámara sin imagen todavía');
   const worker = await getOcr();
   const map = await ensureSetCodeMap();
   const known = [...new Set([...KNOWN_SET_CODES, ...Object.keys(map)])];
   const g = GUIDE, stripY = g.y + g.h*(1-g.stripFrac), stripH = g.h*g.stripFrac;
   const cornerY = g.y + g.h*0.82, cornerH = g.h*0.18;
-  const crops = [
-    {name:'franja',            fx:g.x, fy:stripY,  fw:g.w,      fh:stripH,  rot:false},
-    {name:'esquina',           fx:g.x, fy:cornerY, fw:g.w*0.52, fh:cornerH, rot:false},
-    {name:'franja del revés',  fx:g.x, fy:g.y,     fw:g.w,      fh:stripH,  rot:true},
-    {name:'esquina del revés', fx:g.x+g.w*0.48, fy:g.y, fw:g.w*0.52, fh:cornerH, rot:true},
+  const nameH = g.h*0.11;
+  const attempts = [
+    {name:'franja',            fx:g.x, fy:stripY,  fw:g.w,      fh:stripH,  rot:false, mode:'gray',     psm:'6'},
+    {name:'franja',            fx:g.x, fy:stripY,  fw:g.w,      fh:stripH,  rot:false, mode:'adaptive', psm:'11'},
+    {name:'esquina',           fx:g.x, fy:cornerY, fw:g.w*0.52, fh:cornerH, rot:false, mode:'gray',     psm:'6'},
+    {name:'franja',            fx:g.x, fy:stripY,  fw:g.w,      fh:stripH,  rot:false, mode:'otsu',     psm:'6'},
+    {name:'esquina',           fx:g.x, fy:cornerY, fw:g.w*0.52, fh:cornerH, rot:false, mode:'adaptive', psm:'11'},
+    {name:'franja del revés',  fx:g.x, fy:g.y,     fw:g.w,      fh:stripH,  rot:true,  mode:'gray',     psm:'6'},
+    {name:'esquina del revés', fx:g.x+g.w*0.48, fy:g.y, fw:g.w*0.52, fh:cornerH, rot:true, mode:'gray', psm:'6'},
+    {name:'franja del revés',  fx:g.x, fy:g.y,     fw:g.w,      fh:stripH,  rot:true,  mode:'adaptive', psm:'11'},
   ];
-  const variants = [
-    {mode:'gray',     psm:'6'},
-    {mode:'adaptive', psm:'11'},
-    {mode:'gray',     psm:'7'},
-    {mode:'otsu',     psm:'6'},
-  ];
-  const rawTexts = [];
-  let bestParsed = null;
-  for(const crop of crops){
+  const maxAttempts = opts.maxAttempts || attempts.length;
+  const rawTexts = [], rejected = [];
+  let bestParsed = null, nameRead = '';
+  const nameCache = {}; // rot -> texto OCR de la franja superior
+  async function readName(rot){
+    if(nameCache[rot] !== undefined) return nameCache[rot];
+    const variants = [
+      {mode:'otsu', psm:'6'}, {mode:'adaptive', psm:'11'}, {mode:'gray', psm:'6'},
+    ];
+    const texts = [];
     for(const v of variants){
-      if(onProgress) onProgress('Leyendo… (' + crop.name + ')');
-      const canvas = preprocess(cropCanvas(videoEl, crop.fx, crop.fy, crop.fw, crop.fh, crop.rot), v.mode);
-      try{ await worker.setParameters({tessedit_pageseg_mode:v.psm}); }catch(e){ /* CDN sin PSM: sigue con el defecto */ }
+      if(opts.shouldStop && opts.shouldStop()) break;
+      const fy = rot ? g.y + g.h - nameH : g.y;
+      const fx = rot ? g.x + g.w*0.22 : g.x;
+      const canvas = preprocess(cropCanvas(videoEl, fx, fy, g.w*0.78, nameH, rot), v.mode);
+      try{ await worker.setParameters({tessedit_pageseg_mode:v.psm,
+        tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-' "}); }catch(e){}
       const {data} = await worker.recognize(canvas);
-      const text = (data.text||'').toUpperCase().replace(/\s+/g,' ').trim();
-      if(text) rawTexts.push(text);
-      const parsed = parseCardCode(text, known);
-      if(parsed && parsed.code){
-        let card = await resolveCode(parsed.code, parsed.number, parsed.total).catch(()=>null);
-        if(card) return {card, parsed, rawTexts};
-        // Código mal leído (ej. DR por DLR): candidatos a distancia 1,
-        // aceptados solo si el total impreso encaja con esa expansión.
-        if(parsed.total){
-          const near = known.filter(c => c !== parsed.code && editDistance1(parsed.code, c));
-          const hits = [];
-          for(const c of near){
-            const cc = await resolveCode(c, parsed.number, parsed.total).catch(()=>null);
-            if(cc) hits.push({code:c, card:cc});
-          }
-          if(hits.length === 1) return {card:hits[0].card, parsed:{...parsed, code:hits[0].code}, rawTexts};
-        }
-        if(!bestParsed || (parsed.total && !bestParsed.total)) bestParsed = parsed;
-      } else if(parsed && !bestParsed) bestParsed = parsed;
+      const text = (data.text||'').replace(/\s+/g,' ').trim();
+      if(text) texts.push(text);
+      // Si ya hay un token con pinta de nombre, no gastar más intentos.
+      if(nameTokens(text).some(w => w.length >= 4)) break;
     }
+    nameCache[rot] = texts.join(' | ');
+    if(nameCache[rot]) nameRead = nameCache[rot];
+    return nameCache[rot];
   }
-  return {card:null, parsed:bestParsed, rawTexts};
+  async function evaluate(parsed, rot){
+    const codes = [parsed.code];
+    if(parsed.total) for(const c of known) if(c !== parsed.code && editDistance1(parsed.code, c)) codes.push(c);
+    const candidates = [];
+    for(const code of codes){
+      const r = await resolveCandidate(code, parsed.number, parsed.total).catch(()=>null);
+      if(r) candidates.push({code, ...r});
+    }
+    if(!candidates.length) return null;
+    const nameText = await readName(rot);
+    for(const cand of candidates){
+      const en = await cardNameEn(cand.card.id);
+      let nv = nameVerdict(nameText, cand.card.name);
+      if(nv !== 'match' && en) nv = nameVerdict(nameText, en) === 'match' ? 'match' : nv;
+      const verdict = acceptanceVerdict({
+        codeExact: cand.code === parsed.rawCode && parsed.codeExact,
+        codeCorrected: cand.code !== parsed.rawCode,
+        totalExact: cand.totalExact, hasTotal: !!parsed.total,
+        name: nv, unique: candidates.length === 1,
+      });
+      if(verdict) return {card:cand.card, parsed:{...parsed, code:cand.code}, confidence:verdict, nameRead:nameText};
+      rejected.push({card:cand.card.name, code:cand.code, number:parsed.number, total:parsed.total, name:nv});
+    }
+    return null;
+  }
+  for(let i=0; i<Math.min(maxAttempts, attempts.length); i++){
+    if(opts.shouldStop && opts.shouldStop()) break;
+    const a = attempts[i];
+    if(onProgress) onProgress('Leyendo… (' + a.name + ')');
+    const canvas = preprocess(cropCanvas(videoEl, a.fx, a.fy, a.fw, a.fh, a.rot), a.mode);
+    try{ await worker.setParameters({tessedit_pageseg_mode:a.psm,
+      tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/- '}); }catch(e){}
+    const {data} = await worker.recognize(canvas);
+    const text = (data.text||'').toUpperCase().replace(/\s+/g,' ').trim();
+    if(text) rawTexts.push(text);
+    const parsed = parseCardCode(text, known);
+    if(parsed && parsed.code){
+      const hit = await evaluate(parsed, a.rot);
+      if(hit) return {...hit, rawTexts, rejected};
+      if(!bestParsed || (parsed.total && !bestParsed.total)) bestParsed = parsed;
+    } else if(parsed && !bestParsed) bestParsed = parsed;
+  }
+  return {card:null, parsed:bestParsed, rawTexts, rejected, nameRead};
 }
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
@@ -1268,15 +1518,32 @@ async function viewScan(){
     </div>
     <div class="scan-stage">
       <video id="scan-video" playsinline muted></video>
-      <div class="scan-guide"></div><div class="scan-strip"></div><div id="capture-fx" hidden><div class="fx-sweep"></div><div class="fx-ring"></div><div class="fx-flash"></div></div>
+      <div class="scan-guide"></div><div class="scan-strip"></div>
+      <div id="capture-ball" class="searching" aria-hidden="true"><div class="ball-top"></div><div class="ball-band"></div><div class="ball-btn"></div></div>
+      <button id="scan-mute" class="scan-mute" aria-label="Silenciar sonidos del escáner"></button>
+      <div id="capture-fx" hidden><div class="fx-sweep"></div><div class="fx-ring"></div><div class="fx-flash"></div></div>
       <div id="triage-slot"></div>
     </div>
     <div class="row wrap" style="margin-top:12px">
-      <button class="btn grow" id="scan-shot">Escanear carta</button>
-      <button class="btn ghost" id="scan-auto">Auto</button>
+      <button class="btn grow" id="scan-shot">Escanear ahora</button>
+      <button class="btn ghost" id="scan-auto">Pausar auto</button>
       <button class="btn ghost" id="scan-byok">IA con mi clave</button>
     </div>
-    <p class="tiny muted" id="scan-status">Carta recta dentro de la guía, código de abajo en la franja amarilla y sin brillo. Lee ej. DLR 141/103, también del revés. Sin IA salvo que pulses BYOK.</p>
+    <p class="tiny muted" id="scan-status">Escaneo continuo: pasa cartas por la guía, la bola se balancea mientras busca. Carta recta, código de abajo en la franja amarilla y sin brillo.</p>
+    <details class="obj" style="margin:12px 0">
+      <summary><b>Sonido de captura propio</b> <span class="muted small">— tu archivo, solo en tu móvil</span></summary>
+      <p class="tiny muted">Sube tu mp3/wav y sonará al capturar en vez del sintetizado. Se guarda solo en este navegador (IndexedDB), nunca se sube ni se distribuye con la app.</p>
+      <div class="row wrap">
+        <label class="btn ghost small">Captura…<input type="file" id="audio-capture" accept="audio/*" hidden></label>
+        <span class="small muted" id="audio-capture-state">sintetizado</span>
+        <button class="btn ghost small" id="audio-capture-clear">Quitar</button>
+      </div>
+      <div class="row wrap" style="margin-top:8px">
+        <label class="btn ghost small">Balanceo…<input type="file" id="audio-wobble" accept="audio/*" hidden></label>
+        <span class="small muted" id="audio-wobble-state">sintetizado</span>
+        <button class="btn ghost small" id="audio-wobble-clear">Quitar</button>
+      </div>
+    </details>
     <h2>Fallback manual instantáneo</h2>
     <div class="grid2">
       <input id="man-code" placeholder="Código (DLR)" style="text-transform:uppercase">
@@ -1292,14 +1559,54 @@ async function viewScan(){
     <button class="btn" id="close-opening" style="width:100%" ${scanSession.items.length?'':'disabled'}>Cerrar apertura · factura de realidad</button>
     ${FOOTER}`;
   const video = $('#scan-video');
-  try{ await startCamera(video); }
-  catch(e){ $('#scan-status').textContent = 'Sin cámara (' + e.message + '). Usa el fallback manual: funciona igual de bien para registrar.'; }
-  let mode = 'apertura', autoTimer = null, busy = false;
+  const status = $('#scan-status');
+  const ball = $('#capture-ball');
+  let mode = 'apertura', busy = false, loopOn = true, loopGen = 0;
+  let lastCaptured = {id:null, at:0, absent:true};
+  const alive = gen => gen === loopGen && video.isConnected;
+  function ballState(state, kind){
+    if(!ball) return;
+    ball.className = state + (kind ? ' ball-' + kind : '');
+  }
+  function muteLabel(){
+    $('#scan-mute').innerHTML = S.settings.sound
+      ? '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 9c1.2 1.6 1.2 4.4 0 6M18.5 6.5c2.4 3 2.4 8 0 11"/></svg>'
+      : '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 9l6 6M22 9l-6 6"/></svg>';
+    $('#scan-mute').classList.toggle('muted-off', !S.settings.sound);
+  }
+  muteLabel();
+  $('#scan-mute').addEventListener('click', () => {
+    S.settings.sound = !S.settings.sound; save(); muteLabel();
+    if(!S.settings.sound) stopWobble(); else if(loopOn) startWobble();
+  });
+  // El audio en móvil exige gesto: primer toque en la vista lo desbloquea.
+  view.addEventListener('pointerdown', () => { try{ ac(); loadCustomAudio(); if(loopOn && mode==='apertura') startWobble(); }catch(e){} }, {once:true});
+  loadCustomAudio().then(() => {
+    $('#audio-capture-state').textContent = customAudio.capture ? 'archivo propio activo' : 'sintetizado';
+    $('#audio-wobble-state').textContent = customAudio.wobble ? 'archivo propio activo' : 'sintetizado';
+  }).catch(()=>{});
+  for(const key of ['capture','wobble']){
+    $('#audio-' + key).addEventListener('change', async e => {
+      const file = e.target.files[0]; if(!file) return;
+      try{
+        await setCustomAudio(key, file);
+        $('#audio-' + key + '-state').textContent = 'archivo propio activo';
+        toast('Sonido propio guardado solo en tu móvil');
+        if(key === 'capture') playCapture('new');
+      }catch(err){ toast('No pude guardar ese audio: ' + err.message); }
+    });
+    $('#audio-' + key + '-clear').addEventListener('click', async () => {
+      await clearCustomAudio(key).catch(()=>{});
+      $('#audio-' + key + '-state').textContent = 'sintetizado';
+      toast('Vuelta al sonido sintetizado');
+    });
+  }
   $$('#scan-mode button').forEach(b => b.addEventListener('click', () => {
     $$('#scan-mode button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); mode = b.dataset.m;
-    if(mode==='inspeccion') toast('Modo inspección: escanea para ver precio y tratamiento, sin añadir');
+    if(mode==='inspeccion'){ stopLoop(); toast('Modo inspección: pulsa Escanear ahora, sin añadir'); }
+    else startLoop();
   }));
-  async function handleCard(card){
+  async function handleCard(card, confidence){
     const wasOwned = qtyOf(card.id) > 0;
     const p = cardPrice(card); const price = p ? (p.trend ?? 0) : 0;
     const inGoal = S.goals.some(g => goalContainsCard(g, card));
@@ -1310,13 +1617,15 @@ async function viewScan(){
       scanSession.items.push({cardId:card.id, name:card.name, image:card.image, wasOwned, price, inGoal});
       scanSession.label = $('#op-label').value; scanSession.cost = Number($('#op-cost').value)||0;
     }
-    playTriage(kind);
+    playCapture(kind);
+    ballState('captured', kind);
     const fx = $('#capture-fx');
     if(fx){ fx.hidden = false; fx.className = 'fx-' + kind; void fx.offsetWidth; fx.classList.add('run');
       clearTimeout(fx._t); fx._t = setTimeout(() => { fx.hidden = true; fx.classList.remove('run'); }, 850); }
     const label = kind==='new' ? 'Nueva para tu colección' : kind==='hit' ? 'Repetida valiosa: a cambios/venta' : 'Repetida bulk';
     $('#triage-slot').innerHTML = `<div class="triage-tag tag-${kind}">
       <span class="dymo ${kind==='new'?'green':kind==='hit'?'amber':'red'}">${label}</span>
+      ${confidence === 'media' ? '<span class="dymo amber">confianza media · verifica</span>' : ''}
       <div class="row" style="margin-top:8px">${card.image?`<img src="${imgUrl(card)}" style="width:52px;border-radius:6px">`:''}
       <span class="grow"><b>${esc(card.name)}</b> <span class="muted small">${esc(card.set.name)} ${esc(card.localId)}</span><br>
       <span class="small">${p?`~${eur(p.trend ?? p.avg30)} · `:''}${esc(treat.label)}</span></span>
@@ -1326,38 +1635,86 @@ async function viewScan(){
     if(stack) stack.innerHTML = scanSession.items.map(i =>
       `<div>${i.image?`<img src="${i.image}/low.webp" alt="">`:''}<div class="tag-mini">${esc(i.name)}</div></div>`).join('');
     const closeBtn = $('#close-opening'); if(closeBtn) closeBtn.disabled = !scanSession.items.length;
+    setTimeout(() => { if(video.isConnected && loopOn && mode==='apertura') ballState('searching'); }, 1100);
   }
-  async function shoot(){
-    if(busy) return; busy = true;
-    const status = $('#scan-status');
+  /* Un intento de escaneo. En bucle usa solo los intentos rápidos; el
+     disparo manual agota todas las variantes y deja fallback con foco. */
+  async function attempt(manual, gen){
+    if(busy || !video.videoWidth) return;
+    busy = true;
     try{
-      const {card, parsed, rawTexts} = await ocrScan(video, msg => { status.textContent = msg; });
-      if(card){
-        await handleCard(card);
-        status.textContent = 'Leído: ' + parsed.code + ' ' + parsed.number + '. Listo, siguiente carta.';
+      const r = await ocrScan(video,
+        msg => { if(manual) status.textContent = msg; },
+        {maxAttempts: manual ? 99 : 5, shouldStop: () => !alive(gen)});
+      if(!alive(gen)) return;
+      if(r.card){
+        const now = Date.now();
+        if(r.card.id === lastCaptured.id && !lastCaptured.absent && now - lastCaptured.at < 9000){
+          status.textContent = 'Esa ya está capturada: retira la carta y pasa la siguiente.';
+          return;
+        }
+        lastCaptured = {id:r.card.id, at:now, absent:false};
+        await handleCard(r.card, r.confidence);
+        status.textContent = 'Capturada: ' + r.card.name + ' (' + r.parsed.code + ' ' + r.parsed.number + '). Siguiente carta.';
         return;
       }
-      const raw = rawTexts.join(' | ').slice(0,90);
-      if(parsed && parsed.code){
-        $('#man-code').value = parsed.code; $('#man-num').value = parsed.number;
-        status.textContent = 'Leí ' + parsed.code + ' ' + parsed.number + ' pero no existe esa carta. Revisa el código abajo o busca por nombre. OCR: «' + raw + '»';
-        $('#man-num').focus(); $('#man-num').select();
-      } else if(parsed && parsed.number){
-        $('#man-num').value = parsed.number;
-        status.textContent = 'Leí el número ' + parsed.number + ' pero no el código. Escríbelo abajo (ej. DLR) y pulsa Añadir. OCR: «' + raw + '»';
-        $('#man-code').focus();
+      lastCaptured.absent = true;
+      if(manual){
+        const raw = r.rawTexts.join(' | ').slice(0,90);
+        const rej = r.rejected && r.rejected.length
+          ? ' Descarté ' + r.rejected.map(x => x.card + ' ' + x.code + ' ' + x.number).join(', ') + ' porque el nombre leído («' + (r.nameRead||'—') + '») no encaja.'
+          : '';
+        if(r.parsed && r.parsed.code){
+          $('#man-code').value = r.parsed.code; $('#man-num').value = r.parsed.number;
+          status.textContent = 'Leí ' + r.parsed.code + ' ' + r.parsed.number + ' pero no la acepto sin verificar.' + rej + ' Revisa abajo o busca por nombre. OCR: «' + raw + '»';
+          $('#man-num').focus(); $('#man-num').select();
+        } else if(r.parsed && r.parsed.number){
+          $('#man-num').value = r.parsed.number;
+          status.textContent = 'Leí el número ' + r.parsed.number + ' pero no el código.' + rej + ' Escríbelo abajo (ej. DLR). OCR: «' + raw + '»';
+          $('#man-code').focus();
+        } else {
+          status.textContent = 'No leí el código.' + rej + ' Carta recta, código en la franja amarilla, sin brillo. OCR: «' + (raw || 'nada') + '»';
+          $('#man-code').focus();
+        }
       } else {
-        status.textContent = 'No leí el código. Carta recta, código de abajo dentro de la franja amarilla y sin brillo. O escribe código + número abajo. OCR: «' + (raw || 'nada') + '»';
-        $('#man-code').focus();
+        status.textContent = 'Buscando… pasa una carta por la guía.';
       }
-    }catch(e){ status.textContent = 'OCR no disponible: ' + e.message + '. Fallback manual abajo.'; $('#man-code').focus(); }
-    finally{ busy = false; }
+    }catch(e){
+      if(manual){ status.textContent = 'OCR no disponible: ' + e.message + '. Fallback manual abajo.'; $('#man-code').focus(); }
+    } finally{ busy = false; }
   }
-  $('#scan-shot').addEventListener('click', shoot);
-  $('#scan-auto').addEventListener('click', ev => {
-    if(autoTimer){ clearInterval(autoTimer); autoTimer=null; ev.target.textContent='Auto'; }
-    else { autoTimer = setInterval(shoot, 2600); ev.target.textContent='Parar auto'; toast('Auto: escaneo cada ~2,6 s. Pasa cartas despacio.'); }
-  });
+  async function loop(gen){
+    while(alive(gen) && loopOn && mode === 'apertura'){
+      ballState('searching');
+      startWobble();
+      await attempt(false, gen);
+      if(!alive(gen) || !loopOn) break;
+      // deja sonar la captura entera antes de volver a balancear
+      const sinceCapture = Date.now() - lastCaptured.at;
+      await new Promise(r => setTimeout(r, Math.max(450, 1750 - sinceCapture)));
+    }
+    stopWobble();
+  }
+  function startLoop(){
+    if(mode !== 'apertura' || !video.videoWidth) return;
+    loopOn = true;
+    $('#scan-auto').textContent = 'Pausar auto';
+    loop(++loopGen);
+  }
+  function stopLoop(){
+    loopOn = false; loopGen++;
+    stopWobble(); ballState('idle');
+    const b = $('#scan-auto'); if(b) b.textContent = 'Auto';
+  }
+  $('#scan-shot').addEventListener('click', () => { try{ ac(); }catch(e){} attempt(true, loopGen); });
+  $('#scan-auto').addEventListener('click', () => { if(loopOn) stopLoop(); else { try{ ac(); }catch(e){} startLoop(); } });
+  try{
+    await startCamera(video);
+    startLoop();
+  }catch(e){
+    status.textContent = 'Sin cámara (' + e.message + '). Usa el fallback manual: funciona igual de bien para registrar.';
+    ballState('idle');
+  }
   $('#scan-byok').addEventListener('click', async () => {
     const status = $('#scan-status');
     if(!S.settings.byokKey){ status.textContent = 'Configura tu API key en Más → Ajustes. La clave se guarda solo en tu móvil.'; return; }
