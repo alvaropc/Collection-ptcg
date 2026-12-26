@@ -199,6 +199,27 @@ function sweepTone(f0, f1, dur){
    toploader (hit toploader o superior). La ranura antigua «capture»
    migra a «penny» sin perder el archivo. */
 const customAudio = {wobble:null, penny:null, toploader:null, loaded:false};
+/* Sonidos de la app: pistas originales sintetizadas por código y
+   en sounds-data.js. Sin archivo propio suenan estas. */
+const defaultAudio = {wobble:null, penny:null, toploader:null};
+const DEFAULT_SOUND_KEY = ['wobble','penny','toploader'];
+let defaultAudioPromise = null;
+function loadDefaultAudio(){
+  if(defaultAudioPromise) return defaultAudioPromise;
+  defaultAudioPromise = (async () => {
+    for(const key of DEFAULT_SOUND_KEY){
+      try{
+        const b64 = (window.MESA_SOUNDS||{})[key];
+        if(!b64) continue;
+        const bin = atob(b64); const buf = new Uint8Array(bin.length);
+        for(let i=0;i<bin.length;i++) buf[i]=bin.charCodeAt(i);
+        defaultAudio[key] = await ac().decodeAudioData(buf.buffer);
+      }catch(e){ /* queda la síntesis de respaldo */ }
+    }
+    return defaultAudio;
+  })();
+  return defaultAudioPromise;
+}
 let customAudioPromise = null;
 function audioDb(){
   return new Promise((res, rej) => {
@@ -236,7 +257,7 @@ function loadCustomAudio(){
           if(blob) customAudio[key] = await ac().decodeAudioData(await blob.arrayBuffer());
         }catch(e){ /* sin archivo propio en esta ranura */ }
       }
-    }catch(e){ /* IndexedDB no disponible: sintetizado/silencio */ }
+    }catch(e){ /* IndexedDB no disponible: suenan los de la app */ }
     customAudio.loaded = true;
     return customAudio;
   })();
@@ -270,8 +291,8 @@ function soundLevelForTreatment(code){
   if(['binder-sleeve','hits','venta'].includes(code)) return 'penny';
   return 'bulk';
 }
-/* Balanceo mientras busca: SOLO el archivo propio del usuario, en bucle
-   suave. Sin archivo, silencio: nada de clics de fondo. */
+/* Balanceo mientras busca: archivo propio o el de la app, en bucle
+   suave (gain .35 el de la app). Nada de clics de fondo. */
 let wobbleSrc = null;
 /* Nota chiptune: onda cuadrada/triangular, envolvente cortísima. */
 function chip(freq, t0, dur, {type='square', gain=.1, slideTo=null} = {}){
@@ -301,17 +322,19 @@ function startWobble(){
   if(!S.settings.sound || wobbleSrc || document.hidden) return;
   if(route.name !== 'scan') return; // nunca sonar fuera del escáner
   try{
-    ac();
-    if(customAudio.wobble){ unsilenceAudio(); wobbleSrc = playBuffer(customAudio.wobble, {gain:.5, loop:true}); }
+    ac(); loadDefaultAudio();
+    const buf = customAudio.wobble || defaultAudio.wobble;
+    if(buf){ unsilenceAudio(); wobbleSrc = playBuffer(buf, {gain: customAudio.wobble ? .5 : .35, loop:true}); }
+    else loadDefaultAudio().then(() => { if(!wobbleSrc && S.settings.sound && !document.hidden && route.name === 'scan') startWobble(); });
   }catch(e){}
 }
 function stopWobble(){
   if(wobbleSrc){ try{ wobbleSrc.stop(); }catch(e){} wobbleSrc = null; }
 }
 /* Captura por nivel de tratamiento:
-   - penny: archivo propio o captura sintetizada (clic, tres balanceos,
-     destello con arpegio ascendente).
-   - toploader: archivo propio o la captura + arpegio alegre de medalla.
+   - penny: archivo propio o captura de la app (captura de la app).
+   - toploader: archivo propio o medalla de la app (medalla de la app).
+   Si el WAV aún no cargó, síntesis de respaldo equivalente.
    - bulk: golpe seco, ningún sonido de captura.
    Devuelve la duración en ms para que el bucle deje sonar entero.
    Ninguna melodía registrada: notas y ritmo propios. */
@@ -322,8 +345,9 @@ function playCapture(level){
   if(!S.settings.sound) return 0;
   try{
     ac(); unsilenceAudio();
-    if(level !== 'bulk' && customAudio[level]){
-      const buf = customAudio[level];
+    if(level !== 'bulk') loadDefaultAudio();
+    if(level !== 'bulk' && (customAudio[level] || defaultAudio[level])){
+      const buf = customAudio[level] || defaultAudio[level];
       playBuffer(buf, {gain:.9});
       navigator.vibrate && navigator.vibrate(level === 'toploader' ? [30,40,60] : [15,40,30]);
       return Math.round(buf.duration * 1000);
@@ -1579,7 +1603,7 @@ async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
     <span class="dymo green">Mesa de luz</span><h1>Modo apertura</h1>
-    <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, silencio o tu balanceo.</p>
+    <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, balanceo suave.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
       <button data-m="inspeccion">Inspección</button>
@@ -1603,7 +1627,7 @@ async function viewScan(){
       <button class="btn ghost" id="scan-byok">IA con mi clave</button>
     </div>
     <p class="tiny muted" id="scan-status">Escaneo continuo: pasa cartas por la guía, la bola se balancea mientras busca. Carta recta, código de abajo en la franja amarilla y sin brillo.</p>
-    <p class="tiny muted">Sonidos propios (balanceo, captura penny, hit toploader): <b>Más → Ajustes</b>. Viven solo en tu móvil.</p>
+    <p class="tiny muted">Sonidos de la app incluidos; puedes poner los tuyos en <b>Más → Ajustes</b>. Los tuyos viven solo en tu móvil.</p>
     <h2>Fallback manual instantáneo</h2>
     <div class="grid2">
       <input id="man-code" placeholder="Código (DLR)" style="text-transform:uppercase">
@@ -2141,7 +2165,7 @@ async function viewMore(){
       <div class="checkrow"><input type="checkbox" id="set-sound" ${S.settings.sound?'checked':''}>
         <label for="set-sound" style="margin:0">Sonidos y vibración</label></div>
       <h3>Sonidos propios del escáner</h3>
-      <p class="tiny muted">Tu mp3/wav, solo en este móvil (IndexedDB): nunca se sube ni se distribuye con la app. Ranura vacía: captura y medalla suenan sintetizadas; balanceo vacío = silencio buscando.</p>
+      <p class="tiny muted">La app trae sus sonidos. Si subes tu mp3/wav vive solo en este móvil (IndexedDB): nunca se sube ni se distribuye con la app. Ranura vacía: suena el de la app.</p>
       ${[['wobble','Balanceo','mientras busca'],['penny','Captura · hit penny sleeve','solo hits de funda'],['toploader','Hit toploader o superior','toploader, gradear…']].map(([key,label,sub]) => `
       <div class="row wrap" style="margin-top:8px">
         <span class="grow"><b class="small">${label}</b><br><span class="muted tiny">${sub} · </span><span class="muted tiny" id="audio-${key}-state">…</span></span>
@@ -2181,8 +2205,7 @@ async function viewMore(){
   // Ranuras de sonido propio: subir/reemplazar, probar, quitar.
   const audioState = key => {
     const el = $('#audio-' + key + '-state'); if(!el) return;
-    el.textContent = customAudio[key] ? 'archivo propio activo'
-      : key === 'wobble' ? 'sin archivo: silencio' : 'sintetizado';
+    el.textContent = customAudio[key] ? 'archivo propio activo' : 'sonido de la app';
   };
   loadCustomAudio().then(() => ['wobble','penny','toploader'].forEach(audioState)).catch(()=>{});
   for(const key of ['wobble','penny','toploader']){
@@ -2198,11 +2221,12 @@ async function viewMore(){
     $('#audio-' + key + '-test').addEventListener('click', async () => {
       if(!$('#set-sound').checked){ toast('Activa «Sonidos y vibración» para probarlo'); return; }
       try{
-        ac(); await loadCustomAudio();
+        ac(); await loadCustomAudio(); await loadDefaultAudio();
         if(key === 'wobble'){
-          if(!customAudio.wobble){ toast('Sin archivo de balanceo: buscando hay silencio'); return; }
+          const buf = customAudio.wobble || defaultAudio.wobble;
+          if(!buf){ toast('El sonido de la app aún no cargó'); return; }
           stopWobble(); unsilenceAudio();
-          const src = playBuffer(customAudio.wobble, {gain:.5, loop:true});
+          const src = playBuffer(buf, {gain: customAudio.wobble ? .5 : .35, loop:true});
           setTimeout(() => { try{ src.stop(); }catch(e){} }, 3000);
         } else { const prev = S.settings.sound; S.settings.sound = true; playCapture(key); S.settings.sound = prev; }
       }catch(err){ toast('No pude reproducirlo: ' + err.message); }
@@ -2210,7 +2234,7 @@ async function viewMore(){
     $('#audio-' + key + '-clear').addEventListener('click', async () => {
       await clearCustomAudio(key).catch(()=>{});
       audioState(key);
-      toast(key === 'wobble' ? 'Balanceo quitado: silencio buscando' : 'Vuelta al sonido sintetizado');
+      toast('Vuelta al sonido de la app');
     });
   }
   $('#settings-save').addEventListener('click', () => {
