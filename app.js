@@ -207,14 +207,23 @@ let defaultAudioPromise = null;
 function loadDefaultAudio(){
   if(defaultAudioPromise) return defaultAudioPromise;
   defaultAudioPromise = (async () => {
+    const files = {wobble:'sounds/balanceo.wav', penny:'sounds/captura.wav', toploader:'sounds/medalla.wav'};
     for(const key of DEFAULT_SOUND_KEY){
       try{
-        const b64 = (window.MESA_SOUNDS||{})[key];
-        if(!b64) continue;
-        const bin = atob(b64); const buf = new Uint8Array(bin.length);
-        for(let i=0;i<bin.length;i++) buf[i]=bin.charCodeAt(i);
-        defaultAudio[key] = await ac().decodeAudioData(buf.buffer);
-      }catch(e){ /* queda la síntesis de respaldo */ }
+        // Primero el archivo visible del repo (sounds/*.wav); si aún no
+        // está subido, la copia codificada en sounds-data.js.
+        const res = await fetch(files[key]);
+        if(res.ok){ defaultAudio[key] = await ac().decodeAudioData(await res.arrayBuffer()); continue; }
+        throw new Error('sin archivo');
+      }catch(e){
+        try{
+          const b64 = (window.MESA_SOUNDS||{})[key];
+          if(!b64) continue;
+          const bin = atob(b64); const buf = new Uint8Array(bin.length);
+          for(let i=0;i<bin.length;i++) buf[i]=bin.charCodeAt(i);
+          defaultAudio[key] = await ac().decodeAudioData(buf.buffer);
+        }catch(e2){ /* queda la síntesis de respaldo */ }
+      }
     }
     return defaultAudio;
   })();
