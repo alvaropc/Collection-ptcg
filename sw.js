@@ -1,6 +1,6 @@
 /* Mesa del coleccionista service worker: app shell offline; catálogo/precios los cachea la app en localStorage. */
-const CACHE = 'mesa-shell-v7';
-const SHELL = ['./', './index.html', './styles.css?v=7', './app.js?v=7', './manifest.webmanifest', './icon.svg', './icon-maskable.svg', './sounds-data.js?v=7'];
+const CACHE = 'mesa-shell-v8';
+const SHELL = ['./', './index.html', './styles.css?v=8', './app.js?v=8', './manifest.webmanifest', './icon.svg', './icon-maskable.svg', './sounds-data.js?v=8'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });

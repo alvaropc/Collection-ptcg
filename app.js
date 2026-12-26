@@ -212,7 +212,8 @@ function loadDefaultAudio(){
       try{
         // Primero el archivo visible del repo (sounds/*.wav); si aún no
         // está subido, la copia codificada en sounds-data.js.
-        const res = await fetch(files[key]);
+        let res = await fetch(files[key]);
+        if(!res.ok) res = await fetch(files[key].replace('.wav','.mp3'));
         if(res.ok){ defaultAudio[key] = await ac().decodeAudioData(await res.arrayBuffer()); continue; }
         throw new Error('sin archivo');
       }catch(e){
