@@ -33,13 +33,14 @@ const defaultState = () => ({
   budgets: {monthly:70, quarterly:0, semiannual:0, annual:0},
   openings: [],      // {id,date,label,cost,cardIds:[],newForGoals,sellableValue}
   snapshots: [],     // {date,total,topMovers:[{cardId,name,from,to}]}
-  trackers: [],      // {id,cardId,label,targetPrice,createdAt,lastPrice}
+  trackers: [],      // {id,kind:'card'|'sealed',cardId?,label,setName,productType,targetPrice,paidPrice,createdAt,history:[{date,price,manual}]}
   decks: [],         // {id,name,needs:[{cardId,qty}],createdAt}
   wishlist: [],      // {cardId,maxPrice}
   settings: {lang:'es', byokProvider:'gemini', byokKey:'', driveClientId:'', sound:true},
   meta: {lastPriceCheck:0, lastSnapshot:'', dirty:false, driveFileId:''},
 });
 let S = loadState();
+for(const t of S.trackers){ t.kind = t.kind || 'card'; t.history = t.history || []; }
 function loadState(){
   try{ const raw = localStorage.getItem(LS_KEY); if(raw) return Object.assign(defaultState(), JSON.parse(raw)); }catch(e){}
   return defaultState();
@@ -497,8 +498,15 @@ function weeklySnapshotIfDue(){
 function alertsOnOpen(){
   const notes = [];
   for(const t of S.trackers){
-    const p = priceOf(t.cardId);
-    if(p != null && p <= t.targetPrice) notes.push({kind:'tracker', text:`${t.label} está a ~${eur(p)} (tu objetivo: ${eur(t.targetPrice)}).`});
+    const p = trackerPrice(t);
+    if(p == null) continue;
+    if(t.targetPrice && p <= t.targetPrice) notes.push({kind:'tracker', text:`${t.label} está a ~${eur(p)} (tu objetivo: ${eur(t.targetPrice)}).`});
+    const h = t.history || [];
+    if(h.length >= 2){
+      const prev = h[h.length-2].price;
+      if(prev > 0 && Math.abs(p/prev - 1) > 0.10)
+        notes.push({kind:'tracker', text:`${t.label} ${p>prev?'subió':'bajó'} un ${Math.abs(Math.round((p/prev-1)*100))}% desde tu última visita: ${eur(prev)} → ~${eur(p)}.`});
+    }
   }
   const last = S.snapshots[S.snapshots.length-1];
   if(last && last.prices){
@@ -513,6 +521,267 @@ function alertsOnOpen(){
   }
   return notes;
 }
+
+
+/* ---------- LO QUE VIENE: próximas expansiones y productos ----------
+   Lista editable investigada el 26-12-2026. Estado: 'oficial' = fecha
+   publicada por The Pokémon Company; 'reportado' = prensa especializada /
+   distribuidores, sin confirmación oficial; 'sin fecha' = anunciado sin día.
+   Si TCGdex lista un set futuro, se suma solo (ver upcomingAll). */
+const UPCOMING_INFO_DATE = '26-12-2026';
+const UPCOMING = [
+  {name:'Caja de San Valentín 2027', kind:'Producto', date:'2027-01-15', status:'oficial',
+   detail:'20 minisobres de 3 cartas para compartir. Fecha internacional; España, 1.er trimestre sin día confirmado.',
+   products:['Caja regalo'], source:'https://www.collexstash.com/es/news/calendario-pokemon-tcg-2026-2027-expansiones-fechas'},
+  {name:'Presentaciones de Puños Fluidos', kind:'Evento en tiendas', date:'2027-01-23', status:'oficial',
+   detail:'Torneos de presentación en tiendas Play! Pokémon, antes de la salida.',
+   products:['Caja de presentación'], source:'https://lacasadekartus.com/calendario-lanzamientos-pokemon-tcg/'},
+  {name:'Colección Día de Pokémon 2027', kind:'Producto', date:'2027-01-29', status:'oficial',
+   detail:'Pikachu promocional sellado, moneda y 3 sobres. Fecha internacional; España, 1.er trimestre.',
+   products:['Colección'], source:'https://www.collexstash.com/es/news/calendario-pokemon-tcg-2026-2027-expansiones-fechas'},
+  {name:'Minilatas Aguas Magnas', kind:'Producto', date:'2027-01-29', status:'oficial',
+   detail:'5 diseños (Staryu, Slowbro, Dragonair, Froakie, Amaura), 2 sobres por lata. Fecha internacional.',
+   products:['Minilata'], source:'https://www.collexstash.com/es/news/calendario-pokemon-tcg-2026-2027-expansiones-fechas'},
+  {name:'Megaevolución · Puños Fluidos', kind:'Expansión', date:'2027-02-06', status:'oficial',
+   detail:'La siguiente expansión tras Dominio Delta. Más de 110 cartas, Mega-Lucario Z ex al frente, primeras Megaevoluciones Z. En TCG Live el 4 de febrero. Basada en Aura Seeker (Japón).',
+   products:['ETB (promo Riolu)','Booster Bundle','Display 36 sobres','Blíster 3 sobres','Sobre suelto'],
+   source:'https://lacasadekartus.com/calendario-lanzamientos-pokemon-tcg/'},
+  {name:'Mega-Rayquaza ex · Colección Premium de Torneo', kind:'Producto', date:'2027-02-12', status:'oficial',
+   detail:'4 promos holográficas, 8 sobres, fundas y caja de mazo. Fecha internacional.',
+   products:['Colección premium'], source:'https://tcghunters.com/en/guides/pokemon-tcg-release-calendar-2027-en-and-jp'},
+  {name:'Latas Heroic Charge', kind:'Producto', date:'2027-02-12', status:'reportado',
+   detail:'Latas de Pikachu, Eevee y Mega-Rayquaza con 4 sobres y promo. Fecha de distribuidores, sin confirmar.',
+   products:['Lata'], source:'https://tcghunters.com/en/guides/pokemon-tcg-release-calendar-2027-en-and-jp'},
+  {name:'MEGA × MEGA Parade (Japón)', kind:'Expansión japonesa', date:'2027-02-19', status:'reportado',
+   detail:'High Class Pack japonés reportado para esta fecha. Sin anuncio occidental: no es fecha para España.',
+   products:['Caja japonesa'], source:'https://tcghunters.com/en/guides/pokemon-tcg-release-calendar-2027-en-and-jp'},
+  {name:'Mega-Lucario Z ex · Colección Premium', kind:'Producto', date:'2027-03-06', status:'reportado',
+   detail:'Promo de arte alternativo, carta gigante y 8 sobres. Fecha reportada, sin confirmar.',
+   products:['Colección premium'], source:'https://tcghunters.com/en/guides/pokemon-tcg-release-calendar-2027-en-and-jp'},
+  {name:'Latas apilables Megaevolución', kind:'Producto', date:'2027-03-06', status:'reportado',
+   detail:'3 diseños, 3 sobres por lata. Fecha reportada, sin confirmar.',
+   products:['Lata'], source:'https://tcghunters.com/en/guides/pokemon-tcg-release-calendar-2027-en-and-jp'},
+  {name:'Nueva serie ex★ · Raikou, Entei y Suicune', kind:'Expansión', date:null, status:'sin fecha',
+   detail:'Serie anunciada en el Mundial de agosto de 2026. En Japón se reportan tres sets el 21-05-2027; sin fecha oficial para España.',
+   products:['Por anunciar'], source:'https://www.collexstash.com/es/news/calendario-pokemon-tcg-2026-2027-expansiones-fechas'},
+];
+const daysUntil = iso => Math.round((new Date(iso + 'T12:00:00') - new Date(today() + 'T12:00:00')) / 86400000);
+function countdownLabel(iso){
+  if(!iso) return 'sin fecha oficial';
+  const d = daysUntil(iso);
+  if(d < 0) return 'ya salió';
+  if(d === 0) return '¡hoy!';
+  if(d === 1) return 'mañana';
+  return 'en ' + d + ' días';
+}
+const fmtDate = iso => iso ? new Date(iso + 'T12:00:00').toLocaleDateString('es-ES', {day:'numeric', month:'short', year:'numeric'}) : '—';
+async function upcomingAll(){
+  const list = UPCOMING.filter(u => !u.date || daysUntil(u.date) >= -7).map(u => ({...u}));
+  try{
+    const sets = await getSets();
+    for(const st of sets.slice(-8)){
+      if(list.some(u => norm(u.name).includes(norm(st.name)))) continue;
+      const d = await getSet(st.id).catch(()=>null);
+      if(d && d.releaseDate && daysUntil(d.releaseDate) >= 0)
+        list.push({name:d.name, kind:'Expansión', date:d.releaseDate, status:'oficial',
+          detail:'Detectada en TCGdex. ' + (d.cardCount ? d.cardCount.total + ' cartas.' : ''),
+          products:['ETB','Booster Bundle','Display'], source:'https://tcgdex.dev/'});
+    }
+  }catch(e){ /* sin conexión: la lista investigada basta */ }
+  return list.sort((a,b) => (a.date||'9999') < (b.date||'9999') ? -1 : 1);
+}
+function upcomingRow(u){
+  const tag = u.status === 'oficial' ? '<span class="dymo green">oficial</span>'
+    : u.status === 'reportado' ? '<span class="dymo amber">reportado</span>'
+    : '<span class="dymo">sin fecha oficial</span>';
+  return `<div class="obj upcoming-obj">
+    <div class="row"><span class="grow"><span class="dymo">${esc(u.kind)}</span> ${tag}
+      <div class="upcoming-name">${esc(u.name)}</div>
+      <div class="small muted">${u.date ? fmtDate(u.date) : 'Fecha por anunciar'}</div></span>
+      <span class="countdown">${esc(countdownLabel(u.date))}</span></div>
+    <p class="small" style="margin:8px 0 6px">${esc(u.detail)}</p>
+    <div class="chips" style="margin:0">${(u.products||[]).map(p=>`<span class="chip">${esc(p)}</span>`).join('')}</div>
+    <div class="row wrap" style="margin-top:8px">
+      <button class="btn ghost small" data-track-sealed="${esc(u.name)}">Seguir un producto</button>
+      <a class="btn ghost small" href="${esc(u.source)}" target="_blank" rel="noopener">Fuente</a>
+    </div></div>`;
+}
+async function viewUpcoming(){
+  view.innerHTML = `<span class="dymo amber">Calendario</span><h1>Lo que viene</h1>
+    <p class="small muted">Próximas expansiones y productos tras Dominio Delta. Información del ${UPCOMING_INFO_DATE}; lo reportado puede moverse.</p>
+    <div id="upcoming-list" class="list"><p class="muted">Cargando…</p></div>${FOOTER}`;
+  const list = await upcomingAll();
+  const el = $('#upcoming-list'); if(!el) return;
+  el.innerHTML = list.map(upcomingRow).join('') || '<div class="empty-note">Nada anunciado por ahora.</div>';
+  bindUpcomingButtons(el);
+}
+function bindUpcomingButtons(root){
+  $$('[data-track-sealed]', root).forEach(b => b.addEventListener('click', () => sealedTrackerSheet(b.dataset.trackSealed)));
+}
+
+/* ---------- TRACKER DE VALOR: cartas y sellado ---------- */
+function trackerPrice(t){
+  if(!t) return null;
+  if(t.kind === 'sealed'){
+    const h = t.history || [];
+    return h.length ? h[h.length-1].price : null;
+  }
+  return priceOf(t.cardId);
+}
+function trackerSnapshot(t, price, manual=false){
+  if(price == null || isNaN(price)) return;
+  t.history = t.history || [];
+  const last = t.history[t.history.length-1];
+  if(last && last.date === today()){ last.price = price; last.manual = manual; }
+  else t.history.push({date: today(), price, manual});
+  if(t.startPrice == null) t.startPrice = price;
+}
+async function refreshTrackers(force=false){
+  for(const t of S.trackers){
+    if(t.kind !== 'card' || !t.cardId) continue;
+    try{ await getCard(t.cardId, force); }catch(e){}
+    trackerSnapshot(t, priceOf(t.cardId));
+  }
+  save();
+}
+function pctLabel(from, to){
+  if(from == null || to == null || !from) return '';
+  const p = Math.round((to/from - 1) * 100);
+  return `<span class="${p>=0?'up':'down'}">${p>=0?'+':''}${p}%</span>`;
+}
+function sparkline(history){
+  const pts = (history||[]).filter(h => h.price != null);
+  if(pts.length < 2) return '<span class="tiny muted">historial desde hoy</span>';
+  const vals = pts.map(h=>h.price), min = Math.min(...vals), max = Math.max(...vals), span = (max-min) || 1;
+  const coords = pts.map((h,i) => `${(i/(pts.length-1))*100},${26 - ((h.price-min)/span)*22}`).join(' ');
+  const up = vals[vals.length-1] >= vals[0];
+  return `<svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">
+    <polyline points="${coords}" fill="none" stroke="${up?'var(--green)':'var(--red)'}" stroke-width="2.5" stroke-linejoin="round"/></svg>`;
+}
+function trackerRow(t){
+  const p = trackerPrice(t);
+  const h = t.history || [];
+  const start = t.startPrice ?? (h[0] && h[0].price);
+  const prev = h.length >= 2 ? h[h.length-2].price : null;
+  const alert10 = prev && p != null && Math.abs(p/prev - 1) > 0.10;
+  const atTarget = t.targetPrice && p != null && p <= t.targetPrice;
+  const card = t.cardId && cache['/cards/'+t.cardId] ? cache['/cards/'+t.cardId].d : null;
+  const cmUrl = t.kind === 'sealed'
+    ? 'https://www.cardmarket.com/es/Pokemon/Products/Search?searchString=' + encodeURIComponent(t.label)
+    : (card ? cardmarketUrl(card) : '#');
+  return `<div class="obj tracker-obj ${alert10||atTarget?'tracker-alert':''}">
+    <div class="row">
+      ${card && card.image ? `<img class="tracker-img" src="${imgUrl(card)}" alt="">` : `<span class="sealed-box" aria-hidden="true"><svg viewBox="0 0 24 24">${ICONS.budget}</svg></span>`}
+      <span class="grow"><b>${esc(t.label)}</b><br>
+      <span class="muted small">${t.kind==='sealed' ? esc(t.productType||'Sellado') + (t.setName?' · '+esc(t.setName):'') + ' · precio manual' : 'Carta · Cardmarket vía TCGdex'}</span></span>
+      <span class="tracker-price">${p!=null ? '~'+eur(p) : 'sin precio'}</span>
+    </div>
+    <div class="row" style="margin-top:8px">${sparkline(h)}
+      <span class="small muted grow">
+      ${start!=null && p!=null ? 'desde que sigues: ' + pctLabel(start,p) : ''}
+      ${prev!=null && p!=null ? ' · última visita: ' + pctLabel(prev,p) : ''}
+      ${t.paidPrice ? '<br>pagaste ' + eur(t.paidPrice) + (p!=null ? ' · ' + pctLabel(t.paidPrice,p) : '') : ''}
+      ${t.targetPrice ? '<br>objetivo ' + eur(t.targetPrice) : ''}
+      </span></div>
+    ${alert10 ? `<div class="dymo ${p>prev?'green':'red'}" style="margin-top:8px">${p>prev?'subió':'bajó'} más del 10% desde tu última visita</div>` : ''}
+    ${atTarget ? '<div class="dymo green" style="margin-top:8px">a tu precio objetivo</div>' : ''}
+    <div class="row wrap" style="margin-top:10px">
+      ${t.kind==='sealed' ? `<button class="btn ghost small" data-manual="${esc(t.id)}">Meter precio de hoy</button>` : `<button class="btn ghost small" data-card="${esc(t.cardId)}">Ver carta</button>`}
+      <a class="btn ghost small" href="${cmUrl}" target="_blank" rel="noopener">Cardmarket</a>
+      <button class="btn ghost small" data-edittrack="${esc(t.id)}">Objetivo / pagado</button>
+      <button class="btn ghost small" data-deltrack="${esc(t.id)}">Dejar de seguir</button>
+    </div></div>`;
+}
+async function viewTrack(){
+  view.innerHTML = `<span class="dymo amber">Seguimiento</span><h1>Valor que sigues</h1>
+    <p class="small muted">Cartas con precio Cardmarket al abrir. Sellado con precio manual: TCGdex no da precio de producto sellado y aquí no se inventa ninguno.</p>
+    <div class="row wrap">
+      <button class="btn small" id="track-add-card">Seguir una carta</button>
+      <button class="btn ghost small" id="track-add-sealed">Seguir producto sellado</button>
+      <button class="btn ghost small" id="track-refresh">Refrescar precios</button>
+    </div>
+    <div id="track-list" class="list" style="margin-top:14px"><p class="muted">Cargando precios…</p></div>${FOOTER}`;
+  await refreshTrackers(true);
+  const el = $('#track-list'); if(!el) return;
+  el.innerHTML = S.trackers.length ? S.trackers.map(trackerRow).join('')
+    : '<div class="empty-note">Nada en seguimiento todavía.<br>Sigue una carta que quieras comprar o un producto sellado que tengas guardado.</div>';
+  bindCardTiles(el);
+  $('#track-add-card').addEventListener('click', () => pickCardSheet(card => trackCardSheet(card)));
+  $('#track-add-sealed').addEventListener('click', () => sealedTrackerSheet(''));
+  $('#track-refresh').addEventListener('click', () => go('track'));
+  $$('[data-deltrack]', el).forEach(b => b.addEventListener('click', () => {
+    S.trackers = S.trackers.filter(t => t.id !== b.dataset.deltrack); save(); go('track');
+  }));
+  $$('[data-manual]', el).forEach(b => b.addEventListener('click', () => {
+    const t = S.trackers.find(x => x.id === b.dataset.manual); if(!t) return;
+    const v = prompt('Precio de hoy en Cardmarket (€) para ' + t.label + ':', trackerPrice(t) ?? '');
+    if(v == null) return;
+    const price = Number(String(v).replace(',','.'));
+    if(!price) return toast('Precio no válido');
+    trackerSnapshot(t, price, true); save(); go('track');
+  }));
+  $$('[data-edittrack]', el).forEach(b => b.addEventListener('click', () => {
+    const t = S.trackers.find(x => x.id === b.dataset.edittrack); if(!t) return;
+    const target = prompt('Precio objetivo (€), vacío = sin objetivo:', t.targetPrice || '');
+    if(target == null) return;
+    const paid = prompt('Precio que pagaste (€), vacío = no lo tienes:', t.paidPrice || '');
+    if(paid == null) return;
+    t.targetPrice = Number(String(target).replace(',','.')) || 0;
+    t.paidPrice = Number(String(paid).replace(',','.')) || 0;
+    save(); go('track');
+  }));
+}
+function trackCardSheet(card){
+  const p = cardPrice(card); const price = p ? (p.trend ?? p.avg30) : null;
+  openSheet(`<div class="sheet-head"><span class="dymo">Seguir valor</span>
+    <button class="btn ghost small" id="sc">Cerrar</button></div>
+    <h2>${esc(card.name)}</h2>
+    <p class="small muted">${esc(card.set ? card.set.name : '')}${price!=null ? ' · ahora ~' + eur(price) : ''}</p>
+    <label>Precio objetivo (€, opcional)</label>
+    <input id="tr-target" type="number" step="0.01" min="0" placeholder="${price!=null ? Math.round(price*0.85) : ''}">
+    <label>Precio que pagaste (€, opcional)</label>
+    <input id="tr-paid" type="number" step="0.01" min="0">
+    <button class="btn" id="tr-save" style="width:100%;margin-top:14px">Seguir esta carta</button>`);
+  $('#sc').addEventListener('click', closeSheet);
+  $('#tr-save').addEventListener('click', () => {
+    const t = {id:uid(), kind:'card', cardId:card.id, label:card.name,
+      setName: card.set ? card.set.name : '',
+      targetPrice:Number($('#tr-target').value)||0, paidPrice:Number($('#tr-paid').value)||0,
+      createdAt:today(), history:[]};
+    trackerSnapshot(t, price);
+    S.trackers.push(t); save(); closeSheet(); toast('En seguimiento'); go('track');
+  });
+}
+async function sealedTrackerSheet(presetSet){
+  const sets = await getSets().catch(()=>[]);
+  const types = ['ETB','Booster Bundle','Display 36 sobres','Blíster 3 sobres','Sobre suelto','Colección premium','Lata','Caja japonesa','Otro sellado'];
+  openSheet(`<div class="sheet-head"><span class="dymo">Seguir sellado</span>
+    <button class="btn ghost small" id="sc">Cerrar</button></div>
+    <p class="small muted">Precio manual: lo miras en Cardmarket y lo metes aquí. La app guarda tu historial.</p>
+    <label>Producto</label><select id="se-type">${types.map(t=>`<option>${t}</option>`).join('')}</select>
+    <label>Expansión</label><select id="se-set">
+      ${[...sets].reverse().map(s=>`<option ${presetSet && norm(presetSet).includes(norm(s.name))?'selected':''}>${esc(s.name)}</option>`).join('')}
+      <option>Otra / futura</option></select>
+    <label>Nombre (si es otra cosa)</label><input id="se-name" placeholder="Ej.: ETB Puños Fluidos" value="${esc(presetSet && !sets.some(s=>norm(presetSet).includes(norm(s.name))) ? presetSet : '')}">
+    <div class="grid2">
+      <div><label>Precio de hoy (€)</label><input id="se-price" type="number" step="0.01" min="0"></div>
+      <div><label>Pagaste (€, opc.)</label><input id="se-paid" type="number" step="0.01" min="0"></div>
+      <div><label>Objetivo (€, opc.)</label><input id="se-target" type="number" step="0.01" min="0"></div>
+    </div>
+    <button class="btn" id="se-save" style="width:100%;margin-top:14px">Seguir producto</button>`);
+  $('#sc').addEventListener('click', closeSheet);
+  $('#se-save').addEventListener('click', () => {
+    const type = $('#se-type').value, setName = $('#se-set').value;
+    const label = $('#se-name').value.trim() || (type + ' · ' + setName);
+    const t = {id:uid(), kind:'sealed', label, setName, productType:type,
+      targetPrice:Number($('#se-target').value)||0, paidPrice:Number($('#se-paid').value)||0,
+      createdAt:today(), history:[]};
+    const price = Number($('#se-price').value) || null;
+    if(price) trackerSnapshot(t, price, true);
+    S.trackers.push(t); save(); closeSheet(); toast('En seguimiento'); go('track');
+  });
+}
+
 
 /* ---------- VISTA: tapete (home) ---------- */
 async function viewHome(){
@@ -529,10 +798,16 @@ async function viewHome(){
   try{
     const sets = await getSets();
     const recent = [...sets].slice(-6).reverse();
-    novedades = `<h2>Novedades</h2><div class="list">${recent.map(s =>
+    novedades = `<h2>Últimas expansiones</h2><div class="list">${recent.map(s =>
       `<button class="list-item" data-set="${esc(s.id)}">${s.logo?`<img src="${esc(s.logo)}/low.webp" alt="" style="width:64px">`:''}
        <span class="grow"><b>${esc(s.name)}</b><br><span class="muted small">${s.cardCount.total} cartas</span></span></button>`).join('')}</div>`;
-  }catch(e){ novedades = '<p class="muted small">Sin conexión: novedades no disponibles.</p>'; }
+  }catch(e){ novedades = '<p class="muted small">Sin conexión: expansiones no disponibles.</p>'; }
+  const coming = (await upcomingAll()).slice(0,3);
+  const loQueViene = `<h2>Lo que viene</h2><div class="list">${coming.map(upcomingRow).join('')}
+    <button class="btn ghost" data-go="upcoming">Ver todo el calendario</button></div>`;
+  const trackAlerts = S.trackers.filter(t => { const p = trackerPrice(t);
+    return p != null && ((t.targetPrice && p <= t.targetPrice) ||
+      ((t.history||[]).length>=2 && Math.abs(p/t.history[t.history.length-2].price - 1) > 0.10)); }).length;
 
   view.innerHTML = `
     <span class="dymo amber">Tu mesa</span>
@@ -548,28 +823,28 @@ async function viewHome(){
         <div class="bar ${monthSpend>S.budgets.monthly?'over':''}"><i style="width:${Math.min(100, S.budgets.monthly? monthSpend/S.budgets.monthly*100:0)}%"></i></div>
         <div class="small muted" style="margin-top:6px">${monthSpend>S.budgets.monthly?'Te has pasado. Freno.':'Te quedan ' + eur(S.budgets.monthly-monthSpend)}</div></button>
     </div>
+    <h2>Tu estantería</h2>
+    ${shelfHtml(S.locations)}
     <h2>Sobre el tapete</h2>
     <div class="grid2">
-      ${binders.map(l => `<button class="obj binder-obj" data-loc="${esc(l.id)}" style="background:linear-gradient(160deg,${esc(l.color)},#1d232c)">
-        <span class="dymo">${esc(l.name)}</span>
-        <div class="small muted" style="margin-top:8px">${S.copies.filter(c=>c.locationId===l.id).reduce((a,c)=>a+c.qty,0)} cartas · ${esc(l.kind)}</div></button>`).join('')}
-      ${boxes.map(l => `<button class="obj bulk-box" data-loc="${esc(l.id)}">
-        <span class="dymo">${esc(l.name)}</span>
-        <div class="small muted" style="margin-top:8px">${S.copies.filter(c=>c.locationId===l.id).reduce((a,c)=>a+c.qty,0)} cartas · caja</div></button>`).join('')}
       <button class="obj tray" data-go="tray"><span class="dymo amber">Bandeja de entrada</span>
         <div class="small muted" style="margin-top:8px">${trayCount} cartas sin archivar</div></button>
       <button class="obj" data-go="scan"><span class="dymo green">Mesa de luz</span>
         <div class="small muted" style="margin-top:8px">Abrir sobres escaneando carta a carta</div></button>
+      <button class="obj" data-go="track"><span class="dymo amber">Seguimiento de valor</span>
+        <div class="small muted" style="margin-top:8px">${S.trackers.length} en seguimiento${trackAlerts?` · ${trackAlerts} con aviso`:''}<br>Cartas y sellado, con historial</div></button>
     </div>
     <h2>Objetivos en marcha</h2>
     ${S.goals.length ? `<div class="list">${S.goals.slice(0,4).map(g => goalRow(g)).join('')}</div>`
       : '<div class="empty-note">Sin objetivos todavía.<br><button class="btn small" data-go="goals" style="margin-top:8px">Crear el primero</button></div>'}
+    ${loQueViene}
     ${novedades}
     ${FOOTER}`;
   $$('[data-go]', view).forEach(b => b.addEventListener('click', () => go(b.dataset.go)));
   $$('[data-loc]', view).forEach(b => b.addEventListener('click', () => go('binder', {locId:b.dataset.loc})));
   $$('[data-set]', view).forEach(b => b.addEventListener('click', () => go('set', {setId:b.dataset.set})));
   $$('[data-goal]', view).forEach(b => b.addEventListener('click', () => go('goal', {goalId:b.dataset.goal})));
+  bindUpcomingButtons(view);
   // pull-on-open: refresco diario + snapshot semanal, sin bloquear
   if(Date.now() - (S.meta.lastPriceCheck||0) > 24*3600*1000 && ownedCardIds().length){
     S.meta.lastPriceCheck = Date.now(); save();
@@ -658,6 +933,7 @@ async function viewSet({setId}){
     <div class="row wrap" style="margin:12px 0">
       <button class="btn small" id="goal-set">Objetivo: esta expansión</button>
       <button class="btn ghost small" id="prices-set">Cargar precios</button>
+      <button class="btn ghost small" id="track-set">Seguir sellado de esta expansión</button>
     </div>
     <div class="chips" id="set-filter">
       <button class="chip on" data-f="all">Todas</button><button class="chip" data-f="owned">Tengo</button><button class="chip" data-f="missing">Me faltan</button>
@@ -676,6 +952,7 @@ async function viewSet({setId}){
     S.goals.push({id:uid(), type:'set', title:'Expansión: ' + set.name, params:{setId:set.id, mode:'standard'}, manual:[], createdAt:today()});
     save(); toast('Objetivo creado'); go('goals');
   });
+  $('#track-set').addEventListener('click', () => sealedTrackerSheet(set.name));
   $('#prices-set').addEventListener('click', async ev => {
     ev.target.disabled = true; ev.target.textContent = 'Cargando precios…';
     for(const c of set.cards){ try{ await getCard(c.id); }catch(e){} }
@@ -728,7 +1005,7 @@ async function openCardDetail(cardId){
     <div class="row wrap" style="margin-top:14px">
       <button class="btn grow" id="add-copy">Añadir a mi colección</button>
       <button class="btn ghost" id="wish">Objetivo de compra</button>
-      <button class="btn ghost" id="track">Tracker de precio</button>
+      <button class="btn ghost" id="track">Seguir valor</button>
       <button class="btn ghost" id="loupe-btn">Lupa de centrado</button>
     </div>`);
   $('#sheet-close').addEventListener('click', closeSheet);
@@ -743,15 +1020,13 @@ async function openCardDetail(cardId){
     const max = prompt('Precio máximo que pagarías (€):', p ? String(Math.round((p.trend||10)*0.9)) : '10');
     if(max == null) return;
     S.wishlist.push({cardId, maxPrice:Number(max)||0});
-    S.trackers.push({id:uid(), cardId, label:card.name, targetPrice:Number(max)||0, createdAt:today()});
-    save(); toast('En tu lista de compra con tracker');
+    const t = {id:uid(), kind:'card', cardId, label:card.name, setName:card.set.name,
+      targetPrice:Number(max)||0, paidPrice:0, createdAt:today(), history:[]};
+    trackerSnapshot(t, p ? (p.trend ?? p.avg30) : null);
+    S.trackers.push(t);
+    save(); toast('En tu lista de compra y en seguimiento');
   });
-  $('#track').addEventListener('click', () => {
-    const target = prompt('Avísame al abrir la app si baja a (€):', p ? String(Math.round((p.trend||10)*0.85)) : '10');
-    if(target == null) return;
-    S.trackers.push({id:uid(), cardId, label:card.name, targetPrice:Number(target)||0, createdAt:today()});
-    save(); toast('Tracker creado');
-  });
+  $('#track').addEventListener('click', () => trackCardSheet(card));
   $('#loupe-btn').addEventListener('click', () => { closeSheet(); go('loupe', {cardId}); });
   bindCopyRows(card);
 }
@@ -1112,14 +1387,29 @@ function pickCardSheet(onPick, preset=''){
 }
 
 /* ---------- BINDERS / CAJAS / BANDEJA / MUDANZA ---------- */
+function shelfHtml(locations){
+  const binders = locations.filter(l => l.kind !== 'caja');
+  const boxes = locations.filter(l => l.kind === 'caja');
+  const spine = l => {
+    const n = S.copies.filter(c=>c.locationId===l.id).reduce((a,c)=>a+c.qty,0);
+    const w = Math.round(52 + Math.min(64, n * 1.6));
+    return `<button class="spine" data-loc="${esc(l.id)}" style="width:${w}px;background:linear-gradient(90deg,rgba(0,0,0,.45),${esc(l.color||'#31435c')} 22%,${esc(l.color||'#31435c')} 78%,rgba(0,0,0,.5))"
+      aria-label="Abrir ${esc(l.name)}, ${n} cartas">
+      <span class="spine-label">${esc(l.name)}</span>
+      <span class="spine-count">${n}</span></button>`;
+  };
+  return `<div class="shelf"><div class="shelf-row">${binders.map(spine).join('') || '<p class="muted small">Sin binders todavía.</p>'}</div>
+    <div class="shelf-board"></div></div>
+    <p class="tiny muted" style="margin:6px 0 0">Toca un lomo para sacarlo de la estantería y abrirlo. El grosor crece con las cartas.</p>
+    ${boxes.length ? `<h2>Cajas</h2><div class="grid2">${boxes.map(l => `
+      <button class="obj bulk-box" data-loc="${esc(l.id)}"><span class="dymo">${esc(l.name)}</span>
+        <div class="small muted" style="margin-top:8px">caja · ${S.copies.filter(c=>c.locationId===l.id).reduce((a,c)=>a+c.qty,0)} cartas</div>
+      </button>`).join('')}</div>` : ''}`;
+}
 async function viewBinders(){
   view.innerHTML = `<span class="dymo">Ubicación física</span><h1>Binders y cajas</h1>
-    <div class="grid2">${S.locations.map(l => `
-      <button class="obj ${l.kind==='caja'?'bulk-box':'binder-obj'}" data-loc="${esc(l.id)}"
-        ${l.kind!=='caja'?`style="background:linear-gradient(160deg,${esc(l.color||'#31435c')},#1d232c)"`:''}>
-        <span class="dymo">${esc(l.name)}</span>
-        <div class="small muted" style="margin-top:8px">${esc(l.kind)} · ${S.copies.filter(c=>c.locationId===l.id).reduce((a,c)=>a+c.qty,0)} cartas</div>
-      </button>`).join('')}
+    ${shelfHtml(S.locations)}
+    <div class="grid2" style="margin-top:12px">
       <button class="obj tray" data-go="tray"><span class="dymo amber">Bandeja de entrada</span>
         <div class="small muted" style="margin-top:8px">${S.copies.filter(c=>!c.locationId).reduce((a,c)=>a+c.qty,0)} sin archivar</div></button>
     </div>
@@ -1151,17 +1441,27 @@ async function viewBinder({locId, page=1}){
     const slots = {};
     copies.filter(c => (c.page||1) === page).forEach(c => { if(c.slot>=1 && c.slot<=9) slots[c.slot] = c; });
     const unslotted = copies.filter(c => !c.slot);
-    body = `<div class="binder-page"><div class="pockets">
+    body = `<div class="binder-open" id="binder-open">
+      <div class="binder-cover" id="binder-cover" style="background:linear-gradient(150deg,${esc(loc.color||'#31435c')},#141a22)">
+        <span class="cover-label dymo">${esc(loc.name)}</span>
+        <span class="cover-sub">${copies.reduce((a,c)=>a+c.qty,0)} cartas · ${esc(loc.kind)}</span>
+      </div>
+      <div class="binder-page" id="binder-page">
+        <div class="rings" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="pockets">
       ${[1,2,3,4,5,6,7,8,9].map(n => {
         const c = slots[n];
         const card = c && cache['/cards/'+c.cardId] ? cache['/cards/'+c.cardId].d : null;
         return c
-          ? `<button class="pocket" data-card="${esc(c.cardId)}" data-copy="${esc(c.id)}">
+          ? `<button class="pocket" data-pocket="${esc(c.cardId)}" data-copy="${esc(c.id)}" aria-label="Sacar ${esc(card?card.name:c.cardId)} del bolsillo">
               ${card && card.image?`<img src="${imgUrl(card)}" alt="${esc(card.name)}">`:`<span class="slot-label dymo">${esc(c.cardId)}</span>`}
               ${c.qty>1?`<span class="slot-label dymo amber">×${c.qty}</span>`:''}</button>`
-          : `<button class="pocket empty" data-empty="${n}">hueco ${n}</button>`;
+          : `<button class="pocket empty" data-empty="${n}" aria-label="Bolsillo vacío ${n}, meter una carta"><span class="empty-tag">hueco ${n}</span></button>`;
       }).join('')}
-    </div></div>
+        </div>
+      </div>
+    </div>
+    <p class="tiny muted" style="text-align:center;margin:8px 0 0">Desliza para pasar página · toca una carta para sacarla del bolsillo</p>
     <div class="row" style="justify-content:space-between;margin-top:12px">
       <button class="btn ghost small" id="pg-prev" ${page<=1?'disabled':''}>← Página</button>
       <span class="dymo">Página ${page} / ${maxPage}</span>
@@ -1185,9 +1485,42 @@ async function viewBinder({locId, page=1}){
     </div>${FOOTER}`;
   $('[data-back]').addEventListener('click', () => go('binders'));
   bindCardTiles(view);
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const cover = $('#binder-cover');
+  if(cover){
+    if(reduced || page > 1) cover.remove();
+    else requestAnimationFrame(() => requestAnimationFrame(() => {
+      cover.classList.add('open');
+      setTimeout(() => cover.remove(), 950);
+    }));
+  }
+  const flipTo = dir => {
+    const pg = $('#binder-page');
+    playPlastic();
+    if(!pg || reduced){ go('binder', {locId, page:page+dir}); return; }
+    pg.classList.add(dir > 0 ? 'flip-next' : 'flip-prev');
+    setTimeout(() => go('binder', {locId, page:page+dir}), 300);
+  };
   const prev = $('#pg-prev'), next = $('#pg-next');
-  if(prev) prev.addEventListener('click', () => { playPlastic(); go('binder', {locId, page:page-1}); });
-  if(next) next.addEventListener('click', () => { playPlastic(); go('binder', {locId, page:page+1}); });
+  if(prev) prev.addEventListener('click', () => flipTo(-1));
+  if(next) next.addEventListener('click', () => flipTo(1));
+  const stage = $('#binder-open');
+  if(stage){
+    let x0 = null;
+    stage.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; }, {passive:true});
+    stage.addEventListener('touchend', e => {
+      if(x0 == null) return;
+      const dx = e.changedTouches[0].clientX - x0; x0 = null;
+      if(dx < -55) flipTo(1);
+      else if(dx > 55 && page > 1) flipTo(-1);
+    }, {passive:true});
+  }
+  $$('[data-pocket]', view).forEach(b => b.addEventListener('click', () => {
+    playPlastic();
+    if(reduced){ openCardDetail(b.dataset.pocket); return; }
+    b.classList.add('pulled');
+    setTimeout(() => openCardDetail(b.dataset.pocket), 210);
+  }));
   $$('[data-empty]', view).forEach(b => b.addEventListener('click', () => {
     pickCardSheet(async card => {
       addCopy(card.id, {locationId:locId, page, slot:Number(b.dataset.empty), treatment:'binder-sleeve'});
@@ -2129,15 +2462,9 @@ async function viewKpis(){
     }).join('') : '<p class="muted small">Sin movimientos registrados todavía. El snapshot semanal se guarda solo.</p>'}</div>
     <h2>Historial semanal</h2>
     <div class="list">${[...snaps].reverse().map(s=>`<div class="list-item"><span class="grow">${esc(s.date)}</span><b>~${eur(s.total)}</b></div>`).join('') || '<p class="muted small">Primer snapshot al abrir con cartas.</p>'}</div>
-    <h2>Trackers de precio</h2>
-    <p class="small muted">Se comprueban al abrir la app (sin servidor no hay avisos en segundo plano ni stock en tiempo real).</p>
-    <div class="list">${S.trackers.map(t=>{
-      const p = priceOf(t.cardId);
-      return `<div class="list-item"><span class="grow"><b>${esc(t.label)}</b><br>
-        <span class="muted small">objetivo ${eur(t.targetPrice)} · ahora ${p!=null?'~'+eur(p):'sin precio'}</span></span>
-        ${p!=null && p<=t.targetPrice?'<span class="dymo green">A precio</span>':''}
-        <button class="btn ghost small" data-deltrack="${esc(t.id)}">×</button></div>`;
-    }).join('') || '<p class="muted small">Sin trackers. Créalo desde el detalle de una carta.</p>'}</div>
+    <h2>Seguimiento de valor</h2>
+    <p class="small muted">${S.trackers.length} en seguimiento (cartas y sellado). Se comprueba al abrir la app.</p>
+    <button class="btn ghost" data-go="track" style="width:100%">Abrir seguimiento</button>
     <h2>Lista de compra</h2>
     <div class="list">${S.wishlist.map((w,i)=>{
       const card = cache['/cards/'+w.cardId] ? cache['/cards/'+w.cardId].d : {name:w.cardId};
@@ -2151,9 +2478,7 @@ async function viewKpis(){
     ev.target.disabled = true; ev.target.textContent = 'Refrescando…';
     await refreshOwnedPrices(); S.meta.lastPriceCheck = Date.now(); save(); go('kpis');
   });
-  $$('[data-deltrack]', view).forEach(b => b.addEventListener('click', () => {
-    S.trackers = S.trackers.filter(t=>t.id!==b.dataset.deltrack); save(); go('kpis');
-  }));
+  $$('[data-go]', view).forEach(b => b.addEventListener('click', () => go(b.dataset.go)));
   $$('[data-delwish]', view).forEach(b => b.addEventListener('click', () => {
     S.wishlist.splice(Number(b.dataset.delwish),1); save(); go('kpis');
   }));
@@ -2163,6 +2488,8 @@ async function viewKpis(){
 async function viewMore(){
   view.innerHTML = `<span class="dymo">La mesa, por detrás</span><h1>Más</h1>
     <div class="list">
+      <button class="list-item" data-go="track"><span class="grow"><b>Seguimiento de valor</b><br><span class="muted small">Cartas y producto sellado, con historial y avisos</span></span>›</button>
+      <button class="list-item" data-go="upcoming"><span class="grow"><b>Lo que viene</b><br><span class="muted small">Próximas expansiones y productos, con cuenta atrás</span></span>›</button>
       <button class="list-item" data-go="kpis"><span class="grow"><b>Boletín y KPIs</b><br><span class="muted small">Valor, movimientos, trackers, lista de compra</span></span>›</button>
       <button class="list-item" data-go="trade"><span class="grow"><b>Mesa de intercambio</b><br><span class="muted small">Balanza de precios para ferias y amigos</span></span>›</button>
       <button class="list-item" data-go="loupe"><span class="grow"><b>Lupa de centrado</b><br><span class="muted small">Inspección honesta, techo teórico</span></span>›</button>
@@ -2346,7 +2673,7 @@ async function driveSync(dir){
 /* ---------- arranque ---------- */
 const VIEWS = {home:viewHome, explore:viewExplore, serie:viewSerie, set:viewSet, goals:viewGoals, goal:viewGoal,
   binders:viewBinders, binder:viewBinder, tray:viewTray, scan:viewScan, loupe:viewLoupe,
-  budget:viewBudget, trade:viewTrade, kpis:viewKpis, more:viewMore};
+  budget:viewBudget, trade:viewTrade, kpis:viewKpis, more:viewMore, track:viewTrack, upcoming:viewUpcoming};
 renderSyncPill();
 go('home');
 if('serviceWorker' in navigator && location.protocol.startsWith('http')){
