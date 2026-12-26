@@ -1,4 +1,4 @@
-# Triaje · Mesa del coleccionista
+# Mesa del coleccionista
 
 PWA de coleccionismo Pokémon sano, construida según `ESPECIFICACION.md` (validada con Argon el 25-12-2026). Sin servidor, sin suscripción, sin cuentas: tus datos viven en tu móvil y, si quieres, en tu Google Drive.
 
@@ -14,12 +14,12 @@ La cámara (`getUserMedia`) exige HTTPS o `localhost`. En el móvil, sírvela po
 
 ## Qué hace
 
-- **Tapete (home):** valor de referencia de la colección, presupuesto del mes, binders/cajas/bandeja de triaje como objetos, objetivos en marcha, novedades de expansiones y notas de aviso (trackers y subidas en carpeta de cambios, comprobados al abrir).
+- **Tapete (home):** valor de referencia de la colección, presupuesto del mes, binders/cajas/bandeja de entrada como objetos, objetivos en marcha, novedades de expansiones y notas de aviso (trackers y subidas en carpeta de cambios, comprobados al abrir).
 - **Explorar:** catálogo TCGdex en español por era → expansión → carta; búsqueda por nombre, ilustrador o tu colección; filtros tengo/me faltan.
 - **Detalle de carta:** tilt 3D con brillo holo que sigue dedo/ratón/giroscopio, precio Cardmarket de referencia (trend, media 30 días, fecha) refrescado al abrir, enlace a Cardmarket, tratamiento sugerido, consejo de gradeo honesto, tus copias con ubicación física.
 - **Objetivos:** Pokédex nacional por generaciones con sustitución/mejora e historial del hueco, legendarios/singulares, todas las cartas de un Pokémon (con añadir a mano), expansión standard/parallel/master, generación, ilustrador, subset de rareza y deck competitivo (qué tienes, qué falta, coste). Progreso y coste estimado de completar.
 - **Binders y cajas:** sitios físicos creables (binder/carpeta/caja, color de lomo), página 3×3 diegética con huecos vacíos y brillo de plástico, ubicación por copia (página/hueco o caja), modo mudanza guiado con intercambio de huecos.
-- **Escáner modo apertura:** cámara continua, OCR local (Tesseract.js) del código de expansión + número impreso, fallback manual por código+número o nombre, capa BYOK opcional (Gemini/OpenAI/Claude/OpenRouter con tu clave, solo si la pulsas), sonidos originales de triaje (nueva / repetida bulk / hit) con vibración, sugerencia inmediata de tratamiento, modo inspección separado y **factura de realidad** al cerrar la apertura.
+- **Escáner modo apertura:** cámara continua, OCR local (Tesseract.js) del código de expansión + número impreso, fallback manual por código+número o nombre, capa BYOK opcional (Gemini/OpenAI/Claude/OpenRouter con tu clave, solo si la pulsas), sonidos por tratamiento (hit penny sleeve / toploader o superior / golpe seco bulk), con ranuras de sonido propio solo en el navegador con vibración, sugerencia inmediata de tratamiento, modo inspección separado y **factura de realidad** al cerrar la apertura.
 - **Tratamiento por carta:** cascada de la especificación (≥35 € toploader con sleeve; objetivo sleeve+binder; repetida vendible a cambios; hits; sandwich anti-combadura; bulk), editable por copia.
 - **Lupa de centrado:** guías arrastrables, medición izq/der y arriba/abajo, checklist con luz oblicua y techo máximo teórico. Nunca promete un grado.
 - **Presupuesto:** compras de sellado y sueltas, topes mensual/trimestral/semestral/anual con aviso de freno antes de pasarte, historial y aperturas con coste neto.

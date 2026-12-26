@@ -8,5 +8,5 @@
   <rect x="206" y="128" width="150" height="210" rx="14" fill="none" stroke="#e8b13c" stroke-width="14"/>
   <path d="M206 300 L281 210 L356 300" fill="none" stroke="#e8b13c" stroke-width="14" stroke-linejoin="round"/>
   <rect x="206" y="368" width="150" height="34" rx="6" fill="#0c0e11"/>
-  <text x="281" y="393" font-family="monospace" font-size="24" font-weight="bold" fill="#f5f5f5" text-anchor="middle" letter-spacing="4">TRIAJE</text>
+  <text x="281" y="393" font-family="monospace" font-size="24" font-weight="bold" fill="#f5f5f5" text-anchor="middle" letter-spacing="4">MESA</text>
 </svg>

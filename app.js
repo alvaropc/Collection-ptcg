@@ -1,5 +1,5 @@
 'use strict';
-/* TRIAJE · mesa del coleccionista — PWA sin servidor.
+/* Mesa del coleccionista — PWA sin servidor.
    Datos del usuario en localStorage (offline-first) + copia opcional a su Google Drive.
    Catálogo y precios: TCGdex (api.tcgdex.net/v2/es), precios Cardmarket EUR diarios. */
 const API = 'https://api.tcgdex.net/v2/es';
@@ -148,15 +148,33 @@ function gradingAdvice(card, lang){
 }
 
 /* ---------- sonidos originales (Web Audio, sin audios de Pokémon) ---------- */
-let audioCtx = null;
-function ac(){ if(!audioCtx) audioCtx = new (window.AudioContext||window.webkitAudioContext)(); if(audioCtx.state==='suspended') audioCtx.resume(); return audioCtx; }
+let audioCtx = null, masterGain = null;
+function ac(){
+  if(!audioCtx){
+    audioCtx = new (window.AudioContext||window.webkitAudioContext)();
+    masterGain = audioCtx.createGain(); masterGain.connect(audioCtx.destination);
+  }
+  if(audioCtx.state==='suspended') audioCtx.resume();
+  return audioCtx;
+}
+/* Silencio total inmediato: corta fuentes propias en curso y enmudece el
+   master (también las notas sintetizadas ya programadas). El siguiente
+   sonido intencionado vuelve a abrir el master. */
+const activeCustomSrc = new Set();
+function silenceAudio(){
+  stopWobble();
+  activeCustomSrc.forEach(src => { try{ src.stop(); }catch(e){} });
+  activeCustomSrc.clear();
+  if(masterGain){ try{ masterGain.gain.cancelScheduledValues(0); masterGain.gain.value = 0; }catch(e){} }
+}
+function unsilenceAudio(){ if(masterGain) masterGain.gain.value = 1; }
 function noiseBurst(dur, filterFreq, gain){
   const ctx = ac(), buf = ctx.createBuffer(1, ctx.sampleRate*dur, ctx.sampleRate), d = buf.getChannelData(0);
   for(let i=0;i<d.length;i++) d[i] = (Math.random()*2-1) * (1 - i/d.length);
   const src = ctx.createBufferSource(); src.buffer = buf;
   const f = ctx.createBiquadFilter(); f.type='bandpass'; f.frequency.value = filterFreq;
   const g = ctx.createGain(); g.gain.value = gain;
-  src.connect(f).connect(g).connect(ctx.destination); src.start();
+  src.connect(f).connect(g).connect(masterGain); src.start();
 }
 function tone(freq, t0, dur, type='sine', gain=.18){
   const ctx = ac(), o = ctx.createOscillator(), g = ctx.createGain();
@@ -164,7 +182,7 @@ function tone(freq, t0, dur, type='sine', gain=.18){
   g.gain.setValueAtTime(0, ctx.currentTime + t0);
   g.gain.linearRampToValueAtTime(gain, ctx.currentTime + t0 + .015);
   g.gain.exponentialRampToValueAtTime(.0001, ctx.currentTime + t0 + dur);
-  o.connect(g).connect(ctx.destination); o.start(ctx.currentTime + t0); o.stop(ctx.currentTime + t0 + dur + .05);
+  o.connect(g).connect(masterGain); o.start(ctx.currentTime + t0); o.stop(ctx.currentTime + t0 + dur + .05);
 }
 function sweepTone(f0, f1, dur){
   const ctx = ac(), o = ctx.createOscillator(), g = ctx.createGain();
@@ -173,11 +191,15 @@ function sweepTone(f0, f1, dur){
   o.frequency.exponentialRampToValueAtTime(f1, ctx.currentTime + dur);
   g.gain.setValueAtTime(.12, ctx.currentTime);
   g.gain.exponentialRampToValueAtTime(.0001, ctx.currentTime + dur + .05);
-  o.connect(g).connect(ctx.destination); o.start(); o.stop(ctx.currentTime + dur + .1);
+  o.connect(g).connect(masterGain); o.start(); o.stop(ctx.currentTime + dur + .1);
 }
-/* Sonido de captura propio: el usuario puede subir su archivo (mp3/wav) y
-   vive SOLO en su navegador (IndexedDB). Nunca se distribuye con la app. */
-const customAudio = {capture:null, wobble:null, loaded:false};
+/* Sonidos propios: el usuario puede subir sus archivos (mp3/wav) y viven
+   SOLO en su navegador (IndexedDB). Nunca se distribuyen con la app.
+   Ranuras: wobble (balanceo buscando), penny (hit penny sleeve) y
+   toploader (hit toploader o superior). La ranura antigua «capture»
+   migra a «penny» sin perder el archivo. */
+const customAudio = {wobble:null, penny:null, toploader:null, loaded:false};
+let customAudioPromise = null;
 function audioDb(){
   return new Promise((res, rej) => {
     const rq = indexedDB.open('triaje-audio', 1);
@@ -196,36 +218,61 @@ async function audioStore(op, key, blob){
     rq.onerror = () => rej(rq.error);
   });
 }
-async function loadCustomAudio(){
-  if(customAudio.loaded) return customAudio;
-  customAudio.loaded = true;
-  for(const key of ['capture','wobble']){
+function loadCustomAudio(){
+  if(customAudio.loaded) return Promise.resolve(customAudio);
+  if(customAudioPromise) return customAudioPromise;
+  customAudioPromise = (async () => {
     try{
-      const blob = await audioStore('get', key);
-      if(blob) customAudio[key] = await ac().decodeAudioData(await blob.arrayBuffer());
-    }catch(e){ /* sin archivo propio: sintetizado */ }
-  }
-  return customAudio;
+      // Migración: el sonido guardado en la ranura antigua pasa a penny.
+      const legacy = await audioStore('get', 'capture').catch(()=>null);
+      if(legacy){
+        const existing = await audioStore('get', 'penny').catch(()=>null);
+        if(!existing) await audioStore('put', 'penny', legacy);
+        await audioStore('delete', 'capture').catch(()=>{});
+      }
+      for(const key of ['wobble','penny','toploader']){
+        try{
+          const blob = await audioStore('get', key);
+          if(blob) customAudio[key] = await ac().decodeAudioData(await blob.arrayBuffer());
+        }catch(e){ /* sin archivo propio en esta ranura */ }
+      }
+    }catch(e){ /* IndexedDB no disponible: sintetizado/silencio */ }
+    customAudio.loaded = true;
+    return customAudio;
+  })();
+  return customAudioPromise;
 }
 async function setCustomAudio(key, file){
   if(!file) return;
+  const buf = await ac().decodeAudioData((await file.arrayBuffer()).slice(0));
   await audioStore('put', key, file);
-  customAudio[key] = await ac().decodeAudioData(await file.arrayBuffer());
+  customAudio[key] = buf;
+  customAudio.loaded = true;
 }
 async function clearCustomAudio(key){
   await audioStore('delete', key);
   customAudio[key] = null;
+  if(key === 'wobble') stopWobble();
+  else { activeCustomSrc.forEach(src => { try{ src.stop(); }catch(e){} }); activeCustomSrc.clear(); }
 }
 function playBuffer(buf, {gain=.8, loop=false} = {}){
   const ctx = ac(), src = ctx.createBufferSource(), g = ctx.createGain();
   src.buffer = buf; src.loop = loop; g.gain.value = gain;
-  src.connect(g).connect(ctx.destination); src.start();
+  src.connect(g).connect(masterGain); src.start();
+  if(!loop){ activeCustomSrc.add(src); src.onended = () => activeCustomSrc.delete(src); }
   return src;
 }
-/* Balanceo mientras busca: clic suave rítmico (tick agudo + golpe grave
-   corto), sincronizado a ojo con el balanceo de la bola. Si hay archivo
-   propio de balanceo, suena en bucle a volumen discreto. */
-let wobbleTimer = null, wobbleSrc = null, wobbleTick = 0;
+/* Nivel de sonido según tratamiento: toploader/gradear/onetouch = hit
+   grande; sleeve individual (binder, hits, venta) = hit penny sleeve;
+   el resto (bulk, sandwich, binder sin funda) = golpe seco, sin captura. */
+function soundLevelForTreatment(code){
+  if(['toploader','gradear','onetouch'].includes(code)) return 'toploader';
+  if(['binder-sleeve','hits','venta'].includes(code)) return 'penny';
+  return 'bulk';
+}
+/* Balanceo mientras busca: SOLO el archivo propio del usuario, en bucle
+   suave. Sin archivo, silencio: nada de clics de fondo. */
+let wobbleSrc = null;
 /* Nota chiptune: onda cuadrada/triangular, envolvente cortísima. */
 function chip(freq, t0, dur, {type='square', gain=.1, slideTo=null} = {}){
   const ctx = ac(), o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter();
@@ -235,7 +282,7 @@ function chip(freq, t0, dur, {type='square', gain=.1, slideTo=null} = {}){
   f.type = 'lowpass'; f.frequency.value = 5200;
   g.gain.setValueAtTime(gain, ctx.currentTime + t0);
   g.gain.exponentialRampToValueAtTime(.0001, ctx.currentTime + t0 + dur);
-  o.connect(f).connect(g).connect(ctx.destination);
+  o.connect(f).connect(g).connect(masterGain);
   o.start(ctx.currentTime + t0); o.stop(ctx.currentTime + t0 + dur + .03);
 }
 function thock(t0, pitch, gain){
@@ -247,46 +294,45 @@ function thock(t0, pitch, gain){
   g.gain.setValueAtTime(0, ctx.currentTime + t0);
   g.gain.linearRampToValueAtTime(gain, ctx.currentTime + t0 + .01);
   g.gain.exponentialRampToValueAtTime(.0001, ctx.currentTime + t0 + .13);
-  o.connect(f).connect(g).connect(ctx.destination);
+  o.connect(f).connect(g).connect(masterGain);
   o.start(ctx.currentTime + t0); o.stop(ctx.currentTime + t0 + .16);
 }
-function wobbleClick(){
-  const side = wobbleTick++ % 2;
-  chip(side ? 1175 : 1047, 0, .035, {gain:.035});       // tick
-  thock(.015, side ? 215 : 185, .12);                    // golpe grave de la bola
-}
 function startWobble(){
-  if(!S.settings.sound || wobbleTimer || wobbleSrc) return;
+  if(!S.settings.sound || wobbleSrc || document.hidden) return;
+  if(route.name !== 'scan') return; // nunca sonar fuera del escáner
   try{
     ac();
-    if(customAudio.wobble){ wobbleSrc = playBuffer(customAudio.wobble, {gain:.5, loop:true}); return; }
-    wobbleClick();
-    wobbleTimer = setInterval(() => { if(S.settings.sound) wobbleClick(); }, 680);
+    if(customAudio.wobble){ unsilenceAudio(); wobbleSrc = playBuffer(customAudio.wobble, {gain:.5, loop:true}); }
   }catch(e){}
 }
 function stopWobble(){
-  if(wobbleTimer){ clearInterval(wobbleTimer); wobbleTimer = null; }
   if(wobbleSrc){ try{ wobbleSrc.stop(); }catch(e){} wobbleSrc = null; }
 }
-/* Captura sintetizada original, espíritu chiptune: clic de cierre, tres
-   balanceos con clic grave decreciente y destello final con arpegio
-   ascendente brillante. Hit: arpegio alegre de 4 notas. Bulk: golpe seco.
+/* Captura por nivel de tratamiento:
+   - penny: archivo propio o captura sintetizada (clic, tres balanceos,
+     destello con arpegio ascendente).
+   - toploader: archivo propio o la captura + arpegio alegre de medalla.
+   - bulk: golpe seco, ningún sonido de captura.
+   Devuelve la duración en ms para que el bucle deje sonar entero.
    Ninguna melodía registrada: notas y ritmo propios. */
-function playCapture(kind){
+function playCapture(level){
+  if(level === 'new') level = 'penny';
+  if(level === 'hit') level = 'toploader';
   stopWobble();
-  if(!S.settings.sound) return;
+  if(!S.settings.sound) return 0;
   try{
-    ac();
-    if(customAudio.capture && kind !== 'bulk'){
-      playBuffer(customAudio.capture, {gain:.9});
-      navigator.vibrate && navigator.vibrate(kind === 'hit' ? [30,40,60] : [15,40,30]);
-      return;
+    ac(); unsilenceAudio();
+    if(level !== 'bulk' && customAudio[level]){
+      const buf = customAudio[level];
+      playBuffer(buf, {gain:.9});
+      navigator.vibrate && navigator.vibrate(level === 'toploader' ? [30,40,60] : [15,40,30]);
+      return Math.round(buf.duration * 1000);
     }
-    if(kind === 'bulk'){
+    if(level === 'bulk'){
       thock(0, 150, .3); noiseBurst(.1, 300, .3);
       chip(196, .03, .12, {type:'triangle', gain:.1, slideTo:147});
       navigator.vibrate && navigator.vibrate(12);
-      return;
+      return 300;
     }
     // clic de cierre
     noiseBurst(.04, 6000, .28);
@@ -301,18 +347,20 @@ function playCapture(kind){
     [1319, 1568, 1976, 2637].forEach((f,i) => chip(f, 1.28 + i*.07, .34, {gain:.085}));
     [659, 988].forEach(f => tone(f, 1.28, .7, 'triangle', .09));
     chip(3520, 1.56, .4, {gain:.04});
-    if(kind === 'hit'){
-      // objeto obtenido: arpegio alegre de 4 notas con armonía
+    let dur = 1950;
+    if(level === 'toploader'){
+      // medalla: arpegio alegre de 4 notas con armonía
       [1047, 1319, 1568, 2093].forEach((f,i) => {
         chip(f, 1.62 + i*.09, .42, {gain:.1});
         chip(f/2, 1.62 + i*.09, .42, {type:'triangle', gain:.07});
       });
+      dur = 2450;
     }
-    navigator.vibrate && navigator.vibrate(kind === 'hit' ? [30,40,60] : [15,40,30]);
-  }catch(e){}
+    navigator.vibrate && navigator.vibrate(level === 'toploader' ? [30,40,60] : [15,40,30]);
+    return dur;
+  }catch(e){ return 0; }
 }
-function playTriage(kind){ playCapture(kind); }
-function playPlastic(){ if(!S.settings.sound) return; try{ noiseBurst(.14, 1800, .12); }catch(e){} }
+function playPlastic(){ if(!S.settings.sound) return; try{ ac(); unsilenceAudio(); noiseBurst(.14, 1800, .12); }catch(e){} }
 
 /* ---------- UI base ---------- */
 const view = $('#view');
@@ -322,10 +370,13 @@ function toast(msg, ms=3200){
   clearTimeout(t._h); t._h = setTimeout(()=> t.hidden = true, ms);
 }
 function openSheet(html){
+  // Hoja sobre el escáner: pausa de verdad (cámara, bucle y sonidos)
+  // para que no capture ni suene detrás. Se reanuda con el botón Auto.
+  if(route.name === 'scan') pauseScanner();
   $('#sheet').innerHTML = html; $('#sheet').hidden = false; $('#sheet-backdrop').hidden = false;
   $('#sheet').scrollTop = 0;
 }
-function closeSheet(){ $('#sheet').hidden = true; $('#sheet-backdrop').hidden = true; stopCamera(); }
+function closeSheet(){ $('#sheet').hidden = true; $('#sheet-backdrop').hidden = true; }
 $('#sheet-backdrop').addEventListener('click', closeSheet);
 function renderSyncPill(){
   const pill = $('#sync-pill');
@@ -354,6 +405,8 @@ function renderTabbar(){
   $$('#tabbar [data-go]').forEach(b => b.addEventListener('click', () => go(b.dataset.go)));
 }
 function go(name, params={}){
+  pauseScanner();
+  scannerCtl = null;
   stopCamera();
   stopWobble();
   route = {name, params};
@@ -377,7 +430,7 @@ function cardTile(card, {missing=false} = {}){
 function bindCardTiles(root=document){
   $$('[data-card]', root).forEach(el => el.addEventListener('click', () => openCardDetail(el.dataset.card)));
 }
-const FOOTER = `<p class="footer-note">Triaje es una herramienta de coleccionista sin afiliación con Nintendo, Creatures Inc., GAME FREAK ni The Pokémon Company. Pokémon y los nombres de las cartas son marcas de sus propietarios. Catálogo e imágenes vía TCGdex; precios de referencia Cardmarket (snapshot diario, no por idioma ni estado de tu copia).</p>`;
+const FOOTER = `<p class="footer-note">Mesa del coleccionista es una herramienta de coleccionista sin afiliación con Nintendo, Creatures Inc., GAME FREAK ni The Pokémon Company. Pokémon y los nombres de las cartas son marcas de sus propietarios. Catálogo e imágenes vía TCGdex; precios de referencia Cardmarket (snapshot diario, no por idioma ni estado de tu copia).</p>`;
 
 /* ---------- boletín / KPIs / trackers (pull-on-open) ---------- */
 async function refreshOwnedPrices(){
@@ -469,7 +522,7 @@ async function viewHome(){
       ${boxes.map(l => `<button class="obj bulk-box" data-loc="${esc(l.id)}">
         <span class="dymo">${esc(l.name)}</span>
         <div class="small muted" style="margin-top:8px">${S.copies.filter(c=>c.locationId===l.id).reduce((a,c)=>a+c.qty,0)} cartas · caja</div></button>`).join('')}
-      <button class="obj tray" data-go="tray"><span class="dymo amber">Bandeja de triaje</span>
+      <button class="obj tray" data-go="tray"><span class="dymo amber">Bandeja de entrada</span>
         <div class="small muted" style="margin-top:8px">${trayCount} cartas sin archivar</div></button>
       <button class="obj" data-go="scan"><span class="dymo green">Mesa de luz</span>
         <div class="small muted" style="margin-top:8px">Abrir sobres escaneando carta a carta</div></button>
@@ -635,7 +688,7 @@ async function openCardDetail(cardId){
       <div><label>Idioma</label><select id="add-lang">
         ${['es','en','ja','fr','de','it','pt'].map(l=>`<option value="${l}" ${l===S.settings.lang?'selected':''}>${l.toUpperCase()}</option>`).join('')}</select></div>
       <div><label>Estado</label><select id="add-cond">${['MT','NM','EX','GD','LP','PL','PO'].map(c=>`<option ${c==='NM'?'selected':''}>${c}</option>`).join('')}</select></div>
-      <div><label>Guardar en</label><select id="add-loc"><option value="">Bandeja de triaje</option>
+      <div><label>Guardar en</label><select id="add-loc"><option value="">Bandeja de entrada</option>
         ${S.locations.map(l=>`<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('')}</select></div>
     </div>
     <div class="row wrap" style="margin-top:14px">
@@ -649,7 +702,7 @@ async function openCardDetail(cardId){
   $('#add-copy').addEventListener('click', () => {
     addCopy(cardId, {variant:$('#add-variant').value, lang:$('#add-lang').value, condition:$('#add-cond').value,
       locationId:$('#add-loc').value || null, treatment:treat.code});
-    playTriage(copies.length ? 'bulk' : 'new');
+    playCapture(soundLevelForTreatment(treat.code));
     toast('Carta archivada'); openCardDetail(cardId);
   });
   $('#wish').addEventListener('click', () => {
@@ -672,7 +725,7 @@ function copyRow(c, card){
   const loc = S.locations.find(l => l.id === c.locationId);
   return `<div class="list-item" data-copy="${esc(c.id)}"><span class="grow">
     <b>×${c.qty}</b> · ${esc(c.variant)} · ${esc(c.lang.toUpperCase())} · ${esc(c.condition)}
-    <br><span class="muted small">${loc ? esc(loc.name) + (c.page?` · pág. ${c.page}`:'') + (c.slot?` · hueco ${c.slot}`:'') : 'Bandeja de triaje'}
+    <br><span class="muted small">${loc ? esc(loc.name) + (c.page?` · pág. ${c.page}`:'') + (c.slot?` · hueco ${c.slot}`:'') : 'Bandeja de entrada'}
     ${c.treatment?` · ${esc(c.treatment)}`:''}</span></span>
     <button class="btn ghost small" data-dec>−</button><button class="btn ghost small" data-inc>+</button>
     <button class="btn ghost small" data-move>Mover</button></div>`;
@@ -691,7 +744,7 @@ function bindCopyRows(card){
 function moveCopySheet(copy, card){
   openSheet(`<div class="sheet-head"><span class="dymo">Mover copia</span><button class="btn ghost small" onclick="document.querySelector('#sheet-backdrop').click()">Cerrar</button></div>
     <p class="small muted">${esc(card.name)} ×${copy.qty}</p>
-    <label>Destino</label><select id="mv-loc"><option value="">Bandeja de triaje</option>
+    <label>Destino</label><select id="mv-loc"><option value="">Bandeja de entrada</option>
       ${S.locations.map(l=>`<option value="${esc(l.id)}" ${l.id===copy.locationId?'selected':''}>${esc(l.name)} (${esc(l.kind)})</option>`).join('')}</select>
     <div class="grid2"><div><label>Página / fila</label><input id="mv-page" type="number" min="1" value="${copy.page||''}"></div>
     <div><label>Hueco (1-9)</label><input id="mv-slot" type="number" min="1" max="9" value="${copy.slot||''}"></div></div>
@@ -1033,7 +1086,7 @@ async function viewBinders(){
         <span class="dymo">${esc(l.name)}</span>
         <div class="small muted" style="margin-top:8px">${esc(l.kind)} · ${S.copies.filter(c=>c.locationId===l.id).reduce((a,c)=>a+c.qty,0)} cartas</div>
       </button>`).join('')}
-      <button class="obj tray" data-go="tray"><span class="dymo amber">Bandeja de triaje</span>
+      <button class="obj tray" data-go="tray"><span class="dymo amber">Bandeja de entrada</span>
         <div class="small muted" style="margin-top:8px">${S.copies.filter(c=>!c.locationId).reduce((a,c)=>a+c.qty,0)} sin archivar</div></button>
     </div>
     <h2>Nuevo sitio físico</h2>
@@ -1108,7 +1161,7 @@ async function viewBinder({locId, page=1}){
     });
   }));
   $('#del-loc').addEventListener('click', () => {
-    if(!confirm('¿Borrar este sitio? Las cartas pasan a la bandeja de triaje.')) return;
+    if(!confirm('¿Borrar este sitio? Las cartas pasan a la bandeja de entrada.')) return;
     S.copies.forEach(c => { if(c.locationId===locId){ c.locationId=null; c.page=null; c.slot=null; } });
     S.locations = S.locations.filter(l => l.id !== locId);
     save(); go('binders');
@@ -1151,7 +1204,7 @@ function mudanzaSheet(loc){
 async function viewTray(){
   const copies = S.copies.filter(c => !c.locationId);
   for(const c of copies){ if(!cache['/cards/'+c.cardId]){ try{ await getCard(c.cardId); }catch(e){} } }
-  view.innerHTML = `<span class="dymo amber">Bandeja de triaje</span><h1>Sin archivar</h1>
+  view.innerHTML = `<span class="dymo amber">Bandeja de entrada</span><h1>Sin archivar</h1>
     <p class="muted small">Toca una carta para decir dónde vive físicamente.</p>
     ${copies.length ? `<div class="cardgrid">${copies.map(c => {
       const card = cache['/cards/'+c.cardId] ? cache['/cards/'+c.cardId].d : {id:c.cardId,name:c.cardId};
@@ -1161,14 +1214,34 @@ async function viewTray(){
 }
 
 /* ---------- ESCÁNER: mesa de luz ---------- */
-let camStream = null, ocrWorker = null, scanSession = null;
+let camStream = null, ocrWorker = null, scanSession = null, camGen = 0;
+/* Control de pausa del escáner activo: viewScan registra su pause();
+   navegar a otra pantalla, abrir una hoja o ocultar la pestaña lo
+   pausa de verdad (tracks, bucle continuo y sonidos en curso). */
+let scannerCtl = null;
+function pauseScanner(force=false){
+  const wasActive = !!scannerCtl || !!camStream || route.name === 'scan';
+  if(scannerCtl) scannerCtl.pause();
+  if(wasActive || force) silenceAudio();
+  stopCamera();
+}
+document.addEventListener('visibilitychange', () => {
+  if(document.hidden){ pauseScanner(true); }
+});
 function stopCamera(){
+  camGen++;
   if(camStream){ camStream.getTracks().forEach(t => t.stop()); camStream = null; }
 }
 async function startCamera(videoEl){
   stopCamera();
-  camStream = await navigator.mediaDevices.getUserMedia({
+  const gen = camGen;
+  const stream = await navigator.mediaDevices.getUserMedia({
     video:{facingMode:{ideal:'environment'}, width:{ideal:1920}, height:{ideal:1440}}, audio:false});
+  if(gen !== camGen){ // pausado/navegado mientras arrancaba: no dejarla viva
+    stream.getTracks().forEach(t => t.stop());
+    throw new Error('cámara pausada');
+  }
+  camStream = stream;
   videoEl.srcObject = camStream;
   await videoEl.play();
   return camStream;
@@ -1506,7 +1579,7 @@ async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
     <span class="dymo green">Mesa de luz</span><h1>Modo apertura</h1>
-    <p class="small muted">Cámara abierta, carta a carta. Nueva = sonido de funda y acorde. Repetida bulk = cartón seco. Hit repetido = snap de toploader.</p>
+    <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, silencio o tu balanceo.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
       <button data-m="inspeccion">Inspección</button>
@@ -1530,20 +1603,7 @@ async function viewScan(){
       <button class="btn ghost" id="scan-byok">IA con mi clave</button>
     </div>
     <p class="tiny muted" id="scan-status">Escaneo continuo: pasa cartas por la guía, la bola se balancea mientras busca. Carta recta, código de abajo en la franja amarilla y sin brillo.</p>
-    <details class="obj" style="margin:12px 0">
-      <summary><b>Sonido de captura propio</b> <span class="muted small">— tu archivo, solo en tu móvil</span></summary>
-      <p class="tiny muted">Sube tu mp3/wav y sonará al capturar en vez del sintetizado. Se guarda solo en este navegador (IndexedDB), nunca se sube ni se distribuye con la app.</p>
-      <div class="row wrap">
-        <label class="btn ghost small">Captura…<input type="file" id="audio-capture" accept="audio/*" hidden></label>
-        <span class="small muted" id="audio-capture-state">sintetizado</span>
-        <button class="btn ghost small" id="audio-capture-clear">Quitar</button>
-      </div>
-      <div class="row wrap" style="margin-top:8px">
-        <label class="btn ghost small">Balanceo…<input type="file" id="audio-wobble" accept="audio/*" hidden></label>
-        <span class="small muted" id="audio-wobble-state">sintetizado</span>
-        <button class="btn ghost small" id="audio-wobble-clear">Quitar</button>
-      </div>
-    </details>
+    <p class="tiny muted">Sonidos propios (balanceo, captura penny, hit toploader): <b>Más → Ajustes</b>. Viven solo en tu móvil.</p>
     <h2>Fallback manual instantáneo</h2>
     <div class="grid2">
       <input id="man-code" placeholder="Código (DLR)" style="text-transform:uppercase">
@@ -1561,7 +1621,7 @@ async function viewScan(){
   const video = $('#scan-video');
   const status = $('#scan-status');
   const ball = $('#capture-ball');
-  let mode = 'apertura', busy = false, loopOn = true, loopGen = 0;
+  let mode = 'apertura', busy = false, loopOn = false, loopGen = 0, paused = false, soundUntil = 0;
   let lastCaptured = {id:null, at:0, absent:true};
   const alive = gen => gen === loopGen && video.isConnected;
   function ballState(state, kind){
@@ -1577,36 +1637,33 @@ async function viewScan(){
   muteLabel();
   $('#scan-mute').addEventListener('click', () => {
     S.settings.sound = !S.settings.sound; save(); muteLabel();
-    if(!S.settings.sound) stopWobble(); else if(loopOn) startWobble();
+    if(!S.settings.sound) silenceAudio(); else if(loopOn && !paused) startWobble();
   });
-  // El audio en móvil exige gesto: primer toque en la vista lo desbloquea.
-  view.addEventListener('pointerdown', () => { try{ ac(); loadCustomAudio(); if(loopOn && mode==='apertura') startWobble(); }catch(e){} }, {once:true});
-  loadCustomAudio().then(() => {
-    $('#audio-capture-state').textContent = customAudio.capture ? 'archivo propio activo' : 'sintetizado';
-    $('#audio-wobble-state').textContent = customAudio.wobble ? 'archivo propio activo' : 'sintetizado';
-  }).catch(()=>{});
-  for(const key of ['capture','wobble']){
-    $('#audio-' + key).addEventListener('change', async e => {
-      const file = e.target.files[0]; if(!file) return;
-      try{
-        await setCustomAudio(key, file);
-        $('#audio-' + key + '-state').textContent = 'archivo propio activo';
-        toast('Sonido propio guardado solo en tu móvil');
-        if(key === 'capture') playCapture('new');
-      }catch(err){ toast('No pude guardar ese audio: ' + err.message); }
-    });
-    $('#audio-' + key + '-clear').addEventListener('click', async () => {
-      await clearCustomAudio(key).catch(()=>{});
-      $('#audio-' + key + '-state').textContent = 'sintetizado';
-      toast('Vuelta al sonido sintetizado');
-    });
-  }
+  // El audio en móvil exige gesto: primer toque EN el escáner lo desbloquea.
+  // Guardas de ruta/conexión: este listener vive en #view y no debe
+  // rearrancar el balanceo desde otra pantalla.
+  view.addEventListener('pointerdown', () => {
+    if(route.name !== 'scan' || !video.isConnected || paused) return;
+    try{ ac(); loadCustomAudio().then(() => { if(loopOn && !paused && route.name==='scan') startWobble(); }); }catch(e){}
+  }, {once:true});
+  loadCustomAudio().then(() => { if(loopOn && !paused) startWobble(); }).catch(()=>{});
+  // Pausa registrada: navegar, abrir hoja u ocultar pestaña paran
+  // cámara, bucle y sonidos. Reanudar: botón Auto (o volver a la pantalla).
+  scannerCtl = { pause(){
+    if(paused) return;
+    paused = true; loopOn = false; loopGen++;
+    stopWobble(); ballState('idle');
+    try{ video.pause(); video.srcObject = null; }catch(e){}
+    const b = $('#scan-auto'); if(b && video.isConnected) b.textContent = 'Auto';
+    if(video.isConnected) status.textContent = 'Escáner en pausa. Pulsa Auto para seguir.';
+  }};
   $$('#scan-mode button').forEach(b => b.addEventListener('click', () => {
     $$('#scan-mode button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); mode = b.dataset.m;
     if(mode==='inspeccion'){ stopLoop(); toast('Modo inspección: pulsa Escanear ahora, sin añadir'); }
-    else startLoop();
+    else resumeScanner();
   }));
   async function handleCard(card, confidence){
+    if(!video.isConnected) return; // navegó fuera mientras resolvía: ni añade ni suena
     const wasOwned = qtyOf(card.id) > 0;
     const p = cardPrice(card); const price = p ? (p.trend ?? 0) : 0;
     const inGoal = S.goals.some(g => goalContainsCard(g, card));
@@ -1617,7 +1674,7 @@ async function viewScan(){
       scanSession.items.push({cardId:card.id, name:card.name, image:card.image, wasOwned, price, inGoal});
       scanSession.label = $('#op-label').value; scanSession.cost = Number($('#op-cost').value)||0;
     }
-    playCapture(kind);
+    soundUntil = Date.now() + playCapture(soundLevelForTreatment(treat.code));
     ballState('captured', kind);
     const fx = $('#capture-fx');
     if(fx){ fx.hidden = false; fx.className = 'fx-' + kind; void fx.offsetWidth; fx.classList.add('run');
@@ -1635,7 +1692,7 @@ async function viewScan(){
     if(stack) stack.innerHTML = scanSession.items.map(i =>
       `<div>${i.image?`<img src="${i.image}/low.webp" alt="">`:''}<div class="tag-mini">${esc(i.name)}</div></div>`).join('');
     const closeBtn = $('#close-opening'); if(closeBtn) closeBtn.disabled = !scanSession.items.length;
-    setTimeout(() => { if(video.isConnected && loopOn && mode==='apertura') ballState('searching'); }, 1100);
+    setTimeout(() => { if(video.isConnected && loopOn && !paused && mode==='apertura') ballState('searching'); }, 1100);
   }
   /* Un intento de escaneo. En bucle usa solo los intentos rápidos; el
      disparo manual agota todas las variantes y deja fallback con foco. */
@@ -1684,19 +1741,19 @@ async function viewScan(){
     } finally{ busy = false; }
   }
   async function loop(gen){
-    while(alive(gen) && loopOn && mode === 'apertura'){
+    while(alive(gen) && loopOn && !paused && mode === 'apertura'){
       ballState('searching');
-      startWobble();
+      if(camStream) startWobble();
       await attempt(false, gen);
-      if(!alive(gen) || !loopOn) break;
-      // deja sonar la captura entera antes de volver a balancear
-      const sinceCapture = Date.now() - lastCaptured.at;
-      await new Promise(r => setTimeout(r, Math.max(450, 1750 - sinceCapture)));
+      if(!alive(gen) || !loopOn || paused) break;
+      // deja sonar la captura/medalla entera antes de volver a balancear
+      const wait = Math.min(8000, Math.max(450, soundUntil - Date.now()));
+      await new Promise(r => setTimeout(r, wait));
     }
     stopWobble();
   }
   function startLoop(){
-    if(mode !== 'apertura' || !video.videoWidth) return;
+    if(mode !== 'apertura' || paused) return;
     loopOn = true;
     $('#scan-auto').textContent = 'Pausar auto';
     loop(++loopGen);
@@ -1706,15 +1763,28 @@ async function viewScan(){
     stopWobble(); ballState('idle');
     const b = $('#scan-auto'); if(b) b.textContent = 'Auto';
   }
-  $('#scan-shot').addEventListener('click', () => { try{ ac(); }catch(e){} attempt(true, loopGen); });
-  $('#scan-auto').addEventListener('click', () => { if(loopOn) stopLoop(); else { try{ ac(); }catch(e){} startLoop(); } });
-  try{
-    await startCamera(video);
-    startLoop();
-  }catch(e){
-    status.textContent = 'Sin cámara (' + e.message + '). Usa el fallback manual: funciona igual de bien para registrar.';
-    ballState('idle');
+  async function resumeScanner(){
+    paused = false;
+    try{
+      ac(); loadCustomAudio();
+      if(!camStream) await startCamera(video);
+      if(paused || !video.isConnected) return; // pausado/navegado durante el arranque
+      status.textContent = 'Escaneo continuo: pasa cartas por la guía.';
+      if(mode === 'apertura') startLoop();
+    }catch(e){
+      if(video.isConnected && !paused){
+        status.textContent = 'Sin cámara (' + e.message + '). Usa el fallback manual: funciona igual de bien para registrar.';
+        ballState('idle');
+      }
+    }
   }
+  $('#scan-shot').addEventListener('click', async () => {
+    try{ ac(); }catch(e){}
+    if(!camStream){ await resumeScanner(); if(mode==='inspeccion') stopLoop(); }
+    attempt(true, loopGen);
+  });
+  $('#scan-auto').addEventListener('click', () => { if(loopOn && !paused) stopLoop(); else resumeScanner(); });
+  await resumeScanner();
   $('#scan-byok').addEventListener('click', async () => {
     const status = $('#scan-status');
     if(!S.settings.byokKey){ status.textContent = 'Configura tu API key en Más → Ajustes. La clave se guarda solo en tu móvil.'; return; }
@@ -1987,7 +2057,7 @@ async function viewTrade(){
       <span class="small">${balanced?'Trato equilibrado (±10%)':'Desequilibrio de ' + eur(Math.abs(diff)) + (diff>0?' a tu favor':' en tu contra')}</span></div>
     <div class="trade-cols" style="margin-top:14px">${col('give','Lo que doy')}${col('receive','Lo que recibo')}</div>
     <button class="btn" id="close-trade" style="width:100%;margin-top:16px" ${trade.give.length||trade.receive.length?'':'disabled'}>Cerrar trato y actualizar colección</button>
-    <p class="tiny muted">Precios de referencia EU. Al cerrar: salen tus cartas de la carpeta de cambios y entran las nuevas a la bandeja de triaje.</p>${FOOTER}`;
+    <p class="tiny muted">Precios de referencia EU. Al cerrar: salen tus cartas de la carpeta de cambios y entran las nuevas a la bandeja de entrada.</p>${FOOTER}`;
   $$('[data-add]', view).forEach(b => b.addEventListener('click', () => {
     const side = b.dataset.add;
     pickCardSheet(async card => { trade[side].push({cardId:card.id}); closeSheet(); go('trade'); });
@@ -2062,14 +2132,23 @@ async function viewMore(){
       <button class="list-item" data-go="kpis"><span class="grow"><b>Boletín y KPIs</b><br><span class="muted small">Valor, movimientos, trackers, lista de compra</span></span>›</button>
       <button class="list-item" data-go="trade"><span class="grow"><b>Mesa de intercambio</b><br><span class="muted small">Balanza de precios para ferias y amigos</span></span>›</button>
       <button class="list-item" data-go="loupe"><span class="grow"><b>Lupa de centrado</b><br><span class="muted small">Inspección honesta, techo teórico</span></span>›</button>
-      <button class="list-item" data-go="tray"><span class="grow"><b>Bandeja de triaje</b><br><span class="muted small">Cartas sin archivar</span></span>›</button>
+      <button class="list-item" data-go="tray"><span class="grow"><b>Bandeja de entrada</b><br><span class="muted small">Cartas sin archivar</span></span>›</button>
     </div>
     <h2>Ajustes</h2>
     <div class="obj">
       <label>Idioma por defecto de tus cartas</label>
       <select id="set-lang">${['es','en','ja','fr','de','it','pt'].map(l=>`<option value="${l}" ${l===S.settings.lang?'selected':''}>${l.toUpperCase()}</option>`).join('')}</select>
       <div class="checkrow"><input type="checkbox" id="set-sound" ${S.settings.sound?'checked':''}>
-        <label for="set-sound" style="margin:0">Sonidos de triaje y vibración</label></div>
+        <label for="set-sound" style="margin:0">Sonidos y vibración</label></div>
+      <h3>Sonidos propios del escáner</h3>
+      <p class="tiny muted">Tu mp3/wav, solo en este móvil (IndexedDB): nunca se sube ni se distribuye con la app. Ranura vacía: captura y medalla suenan sintetizadas; balanceo vacío = silencio buscando.</p>
+      ${[['wobble','Balanceo','mientras busca'],['penny','Captura · hit penny sleeve','solo hits de funda'],['toploader','Hit toploader o superior','toploader, gradear…']].map(([key,label,sub]) => `
+      <div class="row wrap" style="margin-top:8px">
+        <span class="grow"><b class="small">${label}</b><br><span class="muted tiny">${sub} · </span><span class="muted tiny" id="audio-${key}-state">…</span></span>
+        <label class="btn ghost small" style="margin:0">Subir<input type="file" id="audio-${key}" accept="audio/*" hidden></label>
+        <button class="btn ghost small" id="audio-${key}-test">Probar</button>
+        <button class="btn ghost small" id="audio-${key}-clear">Quitar</button>
+      </div>`).join('')}
       <h3>IA con tu clave (BYOK, solo si la pides)</h3>
       <label>Proveedor</label><select id="byok-provider">
         ${[['gemini','Gemini'],['openai','OpenAI'],['claude','Claude'],['openrouter','OpenRouter']].map(([v,l])=>`<option value="${v}" ${v===S.settings.byokProvider?'selected':''}>${l}</option>`).join('')}</select>
@@ -2099,6 +2178,41 @@ async function viewMore(){
       <p class="tiny muted" id="drive-status">${S.meta.dirty && S.settings.driveClientId ? 'Copia pendiente de subir.' : ''}</p>
     </div>${FOOTER}`;
   $$('[data-go]', view).forEach(b => b.addEventListener('click', () => go(b.dataset.go)));
+  // Ranuras de sonido propio: subir/reemplazar, probar, quitar.
+  const audioState = key => {
+    const el = $('#audio-' + key + '-state'); if(!el) return;
+    el.textContent = customAudio[key] ? 'archivo propio activo'
+      : key === 'wobble' ? 'sin archivo: silencio' : 'sintetizado';
+  };
+  loadCustomAudio().then(() => ['wobble','penny','toploader'].forEach(audioState)).catch(()=>{});
+  for(const key of ['wobble','penny','toploader']){
+    $('#audio-' + key).addEventListener('change', async e => {
+      const file = e.target.files[0]; if(!file) return;
+      try{
+        ac(); await setCustomAudio(key, file); audioState(key);
+        toast('Sonido propio guardado solo en tu móvil');
+        $('#audio-' + key + '-test').click();
+      }catch(err){ toast('No pude guardar ese audio: ' + err.message); }
+      e.target.value = '';
+    });
+    $('#audio-' + key + '-test').addEventListener('click', async () => {
+      if(!$('#set-sound').checked){ toast('Activa «Sonidos y vibración» para probarlo'); return; }
+      try{
+        ac(); await loadCustomAudio();
+        if(key === 'wobble'){
+          if(!customAudio.wobble){ toast('Sin archivo de balanceo: buscando hay silencio'); return; }
+          stopWobble(); unsilenceAudio();
+          const src = playBuffer(customAudio.wobble, {gain:.5, loop:true});
+          setTimeout(() => { try{ src.stop(); }catch(e){} }, 3000);
+        } else { const prev = S.settings.sound; S.settings.sound = true; playCapture(key); S.settings.sound = prev; }
+      }catch(err){ toast('No pude reproducirlo: ' + err.message); }
+    });
+    $('#audio-' + key + '-clear').addEventListener('click', async () => {
+      await clearCustomAudio(key).catch(()=>{});
+      audioState(key);
+      toast(key === 'wobble' ? 'Balanceo quitado: silencio buscando' : 'Vuelta al sonido sintetizado');
+    });
+  }
   $('#settings-save').addEventListener('click', () => {
     S.settings.lang = $('#set-lang').value;
     S.settings.sound = $('#set-sound').checked;
@@ -2106,7 +2220,7 @@ async function viewMore(){
     S.settings.byokKey = $('#byok-key').value.trim();
     save(); toast('Ajustes guardados');
   });
-  $('#exp-json').addEventListener('click', () => download('triaje-coleccion.json', JSON.stringify(S, null, 2), 'application/json'));
+  $('#exp-json').addEventListener('click', () => download('mesa-coleccion.json', JSON.stringify(S, null, 2), 'application/json'));
   $('#exp-csv').addEventListener('click', async () => {
     const rows = [['cardId','nombre','expansion','numero','cantidad','idioma','variante','estado','ubicacion','pagina','hueco','tratamiento','precio_ref_eur']];
     for(const c of S.copies){
@@ -2115,7 +2229,7 @@ async function viewMore(){
       rows.push([c.cardId, card.name||'', card.set?card.set.name:'', card.localId||'', c.qty, c.lang, c.variant, c.condition,
         loc?loc.name:'bandeja', c.page||'', c.slot||'', c.treatment||'', priceOf(c.cardId,c.variant) ?? '']);
     }
-    download('triaje-coleccion.csv', rows.map(r=>r.map(x=>`"${String(x).replace(/"/g,'""')}"`).join(',')).join('\n'), 'text/csv');
+    download('mesa-coleccion.csv', rows.map(r=>r.map(x=>`"${String(x).replace(/"/g,'""')}"`).join(',')).join('\n'), 'text/csv');
   });
   $('#imp-json').addEventListener('change', async e => {
     const file = e.target.files[0]; if(!file) return;

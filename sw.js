@@ -1,6 +1,6 @@
-/* Triaje service worker: app shell offline; catálogo/precios los cachea la app en localStorage. */
-const CACHE = 'triaje-shell-v4';
-const SHELL = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest', './icon.svg', './icon-maskable.svg'];
+/* Mesa del coleccionista service worker: app shell offline; catálogo/precios los cachea la app en localStorage. */
+const CACHE = 'mesa-shell-v5';
+const SHELL = ['./', './index.html', './styles.css?v=5', './app.js?v=5', './manifest.webmanifest', './icon.svg', './icon-maskable.svg'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
@@ -21,6 +21,6 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (url.origin === location.origin) {
-    e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request)));
+    e.respondWith(caches.match(e.request, {ignoreSearch:true}).then(hit => hit || fetch(e.request)));
   }
 });
