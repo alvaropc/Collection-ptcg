@@ -128,12 +128,21 @@ function cardmarketUrl(card){
 const copiesOf = cardId => S.copies.filter(c => c.cardId === cardId);
 const qtyOf = cardId => copiesOf(cardId).reduce((a,c) => a + c.qty, 0);
 const ownedCardIds = () => [...new Set(S.copies.map(c => c.cardId))];
+const SPECIES_NORM = SPECIES.map(n => norm(n));
+const dexCache = {};
 function dexOfCard(card){
   if(!card) return null;
-  if(Array.isArray(card.dexId) && card.dexId.length) return card.dexId[0];
-  const base = norm(card.name).replace(/\s+(ex|v|vmax|vstar|gx|mega-?|de\s.+)$/,'').replace(/^mega-/,'').trim();
-  const i = SPECIES.findIndex(n => norm(n) === base || norm(card.name).startsWith(norm(n)));
-  return i >= 0 ? i+1 : null;
+  if(card.id && dexCache[card.id] !== undefined) return dexCache[card.id];
+  let dex = null;
+  if(Array.isArray(card.dexId) && card.dexId.length) dex = card.dexId[0];
+  else {
+    const nameN = norm(card.name);
+    const base = nameN.replace(/\s+(ex|v|vmax|vstar|gx|mega-?|de\s.+)$/,'').replace(/^mega-/,'').trim();
+    const i = SPECIES_NORM.findIndex(n => n === base || nameN.startsWith(n));
+    dex = i >= 0 ? i+1 : null;
+  }
+  if(card.id) dexCache[card.id] = dex;
+  return dex;
 }
 function collectionValue(){
   let total = 0, priced = 0, unpriced = 0;
@@ -1340,12 +1349,18 @@ async function goalCards(g){
   };
   if(g.type === 'pokedex' || g.type === 'legendary' || g.type === 'generation'){
     const range = g.type==='generation' ? GENS[g.params.gen-1] : [1,1025];
+    // Una pasada sobre lo que tienes, no 1025 x copias x especies:
+    // eso congelaba la pantalla de Objetivos en el movil.
+    const ownedByDex = {};
+    for(const id of ownedCardIds()){
+      const c = cache['/cards/'+id];
+      const d = c ? dexOfCard(c.d) : null;
+      if(d) (ownedByDex[d] = ownedByDex[d] || []).push(id);
+    }
     for(let dex = range[0]; dex <= range[1]; dex++){
       if(g.type==='legendary' && !LEGENDARY.has(dex)) continue;
       const slot = (S.pokedexSlots || {})[dex];
-      const ownedIds = ownedCardIds().filter(id => {
-        const c = cache['/cards/'+id]; return c && dexOfCard(c.d) === dex;
-      });
+      const ownedIds = ownedByDex[dex] || [];
       pushSlot('dex-'+dex, `#${dex} ${SPECIES[dex-1]}`, slot && slot.cardId ? [slot.cardId, ...ownedIds] : ownedIds);
       slots[slots.length-1].dex = dex;
     }
@@ -2382,7 +2397,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
-    <span class="dymo green">Mesa de luz · v22</span><h1>Modo apertura</h1>
+    <span class="dymo green">Mesa de luz · v23</span><h1>Modo apertura</h1>
     <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, balanceo suave.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
