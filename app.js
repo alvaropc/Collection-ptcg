@@ -93,9 +93,17 @@ const imgUrl = (card, q='low') => card && card.image ? card.image + '/' + q + '.
 const hasImg = card => !!imgUrl(card);
 
 /* precio Cardmarket de una carta (trend; holo si variante holo/reverse) */
+/* Precios Cardmarket que TCGdex aun no enlaza (promos nuevas), leidos
+   de Limitless/Cardmarket y fechados. El precio manual de Alvaro manda. */
+const FALLBACK_PRICES = {
+  'mep-117': {eur:7.04, at:'2026-12-28', src:'Cardmarket vía Limitless'},
+};
 function cardPrice(card, variant){
   const ov = card && S.priceOverrides && S.priceOverrides[card.id];
   if(ov && ov.eur > 0) return {trend:ov.eur, avg30:ov.eur, low:ov.eur, updated:ov.at, manual:true};
+  const fb = card && FALLBACK_PRICES[card.id];
+  const cm0 = card && card.pricing && card.pricing.cardmarket;
+  if(fb && !cm0) return {trend:fb.eur, avg30:fb.eur, low:fb.eur, updated:fb.at, fallback:fb.src};
   const cm = card && card.pricing && card.pricing.cardmarket;
   if(!cm) return null;
   const holo = variant === 'holo' || variant === 'reverse';
@@ -1144,7 +1152,7 @@ async function openCardDetail(cardId){
       ${p ? `<div class="row"><span class="grow"><span class="dymo amber">Ref. EU Trend</span>
         <div class="kpi-num">~${eur(p.trend ?? p.avg30)}</div>
         <div class="small muted">Media 30 días ${eur(p.avg30)} · desde ${eur(p.low)} · actualizado ${esc((p.updated||'').slice(0,10))}</div></span></div>
-        <p class="tiny muted">Precio Cardmarket de referencia europea, no por idioma ni estado de tu copia.</p>
+        <p class="tiny muted">${p.fallback ? 'Precio ' + esc(p.fallback) + ' del ' + esc(p.updated) + ', porque TCGdex aún no lo enlaza.' : 'Precio Cardmarket de referencia europea, no por idioma ni estado de tu copia.'}</p>
         <a class="btn ghost small" href="${cardmarketUrl(card)}" target="_blank" rel="noopener">Ver en Cardmarket (filtrar idioma/estado al vender)</a>`
       : '<p class="muted">Sin precio en TCGdex para esta carta (pasa con promos nuevas). Pon el de Cardmarket a mano:</p>'}
       <div class="row" style="margin-top:8px">
@@ -2356,7 +2364,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
-    <span class="dymo green">Mesa de luz · v20</span><h1>Modo apertura</h1>
+    <span class="dymo green">Mesa de luz · v21</span><h1>Modo apertura</h1>
     <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, balanceo suave.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
