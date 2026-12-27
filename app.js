@@ -20,7 +20,7 @@ const genOf = dex => GENS.findIndex(([a,b]) => dex>=a && dex<=b) + 1;
 /* ---------- estado ---------- */
 const LS_KEY = 'triaje-v1', LS_CACHE = 'triaje-cache-v1';
 const defaultState = () => ({
-  copies: [],        // {id,cardId,qty,lang,variant,condition,locationId,page,slot,treatment,note,addedAt,source}
+  copies: [], priceOverrides: {}, imageOverrides: {},        // {id,cardId,qty,lang,variant,condition,locationId,page,slot,treatment,note,addedAt,source}
   locations: [       // binders / carpetas / cajas
     {id:'loc-binder-pokedex', kind:'binder', name:'Binder Pokédex', color:'#31435c'},
     {id:'loc-cambios', kind:'carpeta', name:'Carpeta de cambios', color:'#5c4a31'},
@@ -46,6 +46,7 @@ function loadState(){
   return defaultState();
 }
 function save(){
+  S.priceOverrides = S.priceOverrides || {}; S.imageOverrides = S.imageOverrides || {};
   S.meta.dirty = true;
   try{ localStorage.setItem(LS_KEY, JSON.stringify(S)); }catch(e){ toast('Almacenamiento lleno: exporta una copia'); }
   renderSyncPill();
@@ -77,10 +78,14 @@ async function searchCards(q){
   const rank = id => /^(mep|svp)-/.test(id) ? 0 : /^me\d/.test(id) ? 1 : /^sv\d/.test(id) ? 2 : 3;
   return [...list].sort((a,b) => rank(a.id) - rank(b.id));
 }
-const imgUrl = (card, q='low') => card && card.image ? card.image + '/' + q + '.webp' : '';
+const imgUrl = (card, q='low') => card && card.image ? card.image + '/' + q + '.webp'
+  : (card && S.imageOverrides && S.imageOverrides[card.id]) || '';
+const hasImg = card => !!(card && (card.image || (S.imageOverrides && S.imageOverrides[card.id])));
 
 /* precio Cardmarket de una carta (trend; holo si variante holo/reverse) */
 function cardPrice(card, variant){
+  const ov = card && S.priceOverrides && S.priceOverrides[card.id];
+  if(ov && ov.eur > 0) return {trend:ov.eur, avg30:ov.eur, low:ov.eur, updated:ov.at, manual:true};
   const cm = card && card.pricing && card.pricing.cardmarket;
   if(!cm) return null;
   const holo = variant === 'holo' || variant === 'reverse';
@@ -478,7 +483,7 @@ function cardTile(card, {missing=false} = {}){
   const p = priceOf(card.id);
   return `<button class="ccard ${missing && !owned ? 'missing':''}" data-card="${esc(card.id)}">
     ${owned ? `<span class="owned-badge">×${owned}</span>` : ''}
-    ${card.image ? `<img loading="lazy" src="${imgUrl(card)}" alt="${esc(card.name)}">` : `<div class="noimg">${esc(card.name)}<br><span class="tiny">sin imagen</span></div>`}
+    ${hasImg(card) ? `<img loading="lazy" src="${imgUrl(card)}" alt="${esc(card.name)}">` : `<div class="noimg">${esc(card.name)}<br><span class="tiny">sin imagen</span></div>`}
     <div class="meta"><b>${esc(card.name)}</b><span class="muted">${esc(card.localId||'')}</span>
     ${p!=null ? ` · <span class="price">~${eur(p)}</span>` : ''}</div></button>`;
 }
@@ -1119,7 +1124,7 @@ async function openCardDetail(cardId){
     <div class="sheet-head"><span class="dymo">${esc(card.set.name)} · ${esc(card.localId)}</span>
       <button class="btn ghost small" id="sheet-close">Cerrar</button></div>
     <div class="tilt-wrap"><div class="tilt ${copies.some(c=>c.treatment==='toploader')?'toploader':''}" id="tilt">
-      ${card.image?`<img src="${imgUrl(card,'high')}" alt="${esc(card.name)}">`:'<div class="noimg" style="height:100%;display:flex;align-items:center;justify-content:center">Sin imagen</div>'}
+      ${hasImg(card)?`<img src="${imgUrl(card,'high')}" alt="${esc(card.name)}">`:'<div class="noimg" style="height:100%;display:flex;align-items:center;justify-content:center">Sin imagen</div>'}
       <div class="holo"></div><div class="glare"></div></div></div>
     <p class="tiny muted" style="text-align:center">Mueve el dedo sobre la carta: el brillo sigue tu mano.</p>
     <h2 style="margin-top:4px">${esc(card.name)}</h2>
@@ -1131,7 +1136,17 @@ async function openCardDetail(cardId){
         <div class="small muted">Media 30 días ${eur(p.avg30)} · desde ${eur(p.low)} · actualizado ${esc((p.updated||'').slice(0,10))}</div></span></div>
         <p class="tiny muted">Precio Cardmarket de referencia europea, no por idioma ni estado de tu copia.</p>
         <a class="btn ghost small" href="${cardmarketUrl(card)}" target="_blank" rel="noopener">Ver en Cardmarket (filtrar idioma/estado al vender)</a>`
-      : '<p class="muted">Sin precio Cardmarket en TCGdex para esta carta.</p>'}
+      : '<p class="muted">Sin precio en TCGdex para esta carta (pasa con promos nuevas). Pon el de Cardmarket a mano:</p>'}
+      <div class="row" style="margin-top:8px">
+        <input id="manual-price" type="number" step="0.01" min="0" placeholder="Precio medio Cardmarket €"
+          value="${S.priceOverrides && S.priceOverrides[cardId] ? S.priceOverrides[cardId].eur : ''}" style="flex:1">
+        <button class="btn ghost small" id="manual-price-save">Guardar precio</button>
+      </div>
+      ${p && p.manual ? '<p class="tiny muted">Precio puesto por ti; manda sobre TCGdex hasta que lo borres (déjalo vacío y guarda).</p>' : ''}
+      ${!card.image ? `<div class="row" style="margin-top:8px">
+        <label class="btn ghost small" for="card-photo" style="margin:0">Poner foto de mi carta</label>
+        <input id="card-photo" type="file" accept="image/*" capture="environment" hidden>
+      </div>` : ''}
     </div>
     <div class="obj" style="margin:10px 0"><span class="dymo green">Tratamiento sugerido</span>
       <p style="margin:8px 0 2px"><b>${esc(treat.label)}</b></p><p class="small muted" style="margin:0">${esc(treat.why)}</p>
@@ -1154,6 +1169,29 @@ async function openCardDetail(cardId){
       <button class="btn ghost" id="loupe-btn">Lupa de centrado</button>
     </div>`);
   $('#sheet-close').addEventListener('click', closeSheet);
+  $('#manual-price-save').addEventListener('click', () => {
+    const v = Number($('#manual-price').value);
+    S.priceOverrides = S.priceOverrides || {};
+    if(v > 0) S.priceOverrides[cardId] = {eur:v, at:today()};
+    else delete S.priceOverrides[cardId];
+    save(); toast(v > 0 ? 'Precio guardado: ' + eur(v) : 'Precio manual borrado');
+    openCardDetail(cardId);
+  });
+  const photoIn = $('#card-photo');
+  if(photoIn) photoIn.addEventListener('change', () => {
+    const f = photoIn.files[0]; if(!f) return;
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 480 / img.width);
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(img.width*scale); cv.height = Math.round(img.height*scale);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      S.imageOverrides = S.imageOverrides || {};
+      S.imageOverrides[cardId] = cv.toDataURL('image/jpeg', 0.82);
+      save(); toast('Foto guardada en tu móvil'); openCardDetail(cardId);
+    };
+    img.src = URL.createObjectURL(f);
+  });
   initTilt($('#tilt'));
   $('#add-copy').addEventListener('click', () => {
     addCopy(cardId, {variant:$('#add-variant').value, lang:$('#add-lang').value, condition:$('#add-cond').value,
@@ -2312,7 +2350,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
-    <span class="dymo green">Mesa de luz · v18</span><h1>Modo apertura</h1>
+    <span class="dymo green">Mesa de luz · v19</span><h1>Modo apertura</h1>
     <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, balanceo suave.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
