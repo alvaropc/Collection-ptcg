@@ -382,3 +382,11 @@ main{padding:14px;max-width:980px;margin:0 auto}
   .shelf-label .seal{width:32px;height:32px;font-size:.88rem}
   .shelf-price{font-size:.92rem}
 }
+
+.scan-stage.code-mode .scan-guide{display:none}
+.scan-stage.code-mode .scan-strip{left:4%;right:4%;top:40%;height:20%;border-width:3px}
+.scan-stage.code-mode .scan-strip::after{content:"código aquí · acerca la carta";position:absolute;left:0;right:0;top:-26px;text-align:center;
+  font-size:.68rem;color:var(--amber);letter-spacing:.08em;text-transform:uppercase}
+.variant-chips{display:flex;gap:6px;margin-top:8px}
+.variant-chips button{flex:1}
+.variant-chips button.on{background:var(--amber);color:#141414;border-color:var(--amber);font-weight:700}

@@ -125,6 +125,22 @@ function addCopy(cardId, opts={}){
   S.copies.push(copy); save(); return copy;
 }
 
+/* Cambia la variante de una copia; si ya existe otra igual, se fusionan. */
+function setCopyVariant(copy, variant){
+  if(copy.variant === variant) return copy;
+  const other = S.copies.find(c => c !== copy && c.cardId === copy.cardId && c.variant === variant
+    && c.lang === copy.lang && c.locationId === copy.locationId);
+  if(other && copy.qty === 1){
+    other.qty += 1;
+    S.copies = S.copies.filter(c => c !== copy);
+    save(); return other;
+  }
+  if(copy.qty > 1){ copy.qty -= 1; return addCopy(copy.cardId,
+    {variant, lang:copy.lang, condition:copy.condition, locationId:copy.locationId,
+     page:copy.page, slot:copy.slot, treatment:copy.treatment, source:copy.source}); }
+  copy.variant = variant; save(); return copy;
+}
+
 /* ---------- tratamiento (cascada de la especificación) ---------- */
 function suggestTreatment(card, {isNew=true, inGoal=false} = {}){
   const p = cardPrice(card);
@@ -1162,6 +1178,7 @@ function copyRow(c, card){
     <br><span class="muted small">${loc ? esc(loc.name) + (c.page?` · pág. ${c.page}`:'') + (c.slot?` · hueco ${c.slot}`:'') : 'Bandeja de entrada'}
     ${c.treatment?` · ${esc(c.treatment)}`:''}</span></span>
     <button class="btn ghost small" data-dec>−</button><button class="btn ghost small" data-inc>+</button>
+    <button class="btn ghost small" data-edit>Editar</button>
     <button class="btn ghost small" data-move>Mover</button></div>`;
 }
 function bindCopyRows(card){
@@ -1173,6 +1190,29 @@ function bindCopyRows(card){
       save(); openCardDetail(card.id);
     });
     row.querySelector('[data-move]').addEventListener('click', () => moveCopySheet(copy, card));
+    row.querySelector('[data-edit]').addEventListener('click', () => editCopySheet(copy, card));
+  });
+}
+function editCopySheet(copy, card){
+  openSheet(`<div class="sheet-head"><span class="dymo">Editar copia</span><button class="btn ghost small" onclick="document.querySelector('#sheet-backdrop').click()">Cerrar</button></div>
+    <p class="small muted">${esc(card.name)} · ${esc(card.set.name)} ${esc(card.localId)}</p>
+    <label>Variante</label><select id="ed-variant">
+      <option value="normal" ${copy.variant==='normal'?'selected':''}>Normal</option>
+      <option value="holo" ${copy.variant==='holo'?'selected':''}>Holo</option>
+      <option value="reverse" ${copy.variant==='reverse'?'selected':''}>Reverse holo</option></select>
+    <div class="grid2"><div><label>Idioma</label><select id="ed-lang">
+      ${['es','en','de','fr','it','pt','ja'].map(l=>`<option value="${l}" ${copy.lang===l?'selected':''}>${l.toUpperCase()}</option>`).join('')}</select></div>
+    <div><label>Estado</label><select id="ed-cond">
+      ${['NM','EX','GD','LP','PL','PO'].map(c=>`<option value="${c}" ${copy.condition===c?'selected':''}>${c}</option>`).join('')}</select></div></div>
+    <label>Cantidad</label><input id="ed-qty" type="number" min="0" value="${copy.qty}">
+    <button class="btn grow" id="ed-save" style="margin-top:14px;width:100%">Guardar copia</button>`);
+  $('#ed-save').addEventListener('click', () => {
+    copy.lang = $('#ed-lang').value;
+    copy.condition = $('#ed-cond').value;
+    copy.qty = Math.max(0, Number($('#ed-qty').value) || 0);
+    if(copy.qty === 0) S.copies = S.copies.filter(c => c !== copy);
+    else setCopyVariant(copy, $('#ed-variant').value);
+    save(); toast('Copia actualizada'); openCardDetail(card.id);
   });
 }
 function moveCopySheet(copy, card){
@@ -2036,6 +2076,14 @@ async function ocrScan(videoEl, onProgress, opts = {}){
     {name:'esquina del revés', fx:g.x+g.w*0.48, fy:g.y, fw:g.w*0.52, fh:cornerH, rot:true, mode:'gray', psm:'6'},
     {name:'franja del revés',  fx:g.x, fy:g.y,     fw:g.w,      fh:stripH,  rot:true,  mode:'adaptive', psm:'11'},
   ];
+  if(opts.codeOnly){
+    attempts.length = 0;
+    for(const mode of ['inv','gray','otsu','adaptive'])
+      for(const psm of ['6','11'])
+        attempts.push({name:'código cerca', fx:0.04, fy:0.40, fw:0.92, fh:0.20, rot:false, mode, psm});
+    attempts.push({name:'código cerca', fx:0.04, fy:0.34, fw:0.92, fh:0.20, rot:false, mode:'inv', psm:'6'});
+    attempts.push({name:'código cerca', fx:0.04, fy:0.46, fw:0.92, fh:0.20, rot:false, mode:'inv', psm:'6'});
+  }
   const maxAttempts = opts.maxAttempts || attempts.length;
   const rawTexts = [], rejected = [];
   let bestParsed = null, nameRead = '';
@@ -2194,6 +2242,12 @@ async function ocrScan(videoEl, onProgress, opts = {}){
       if(r) candidates.push({code, ...r});
     }
     if(!candidates.length) return null;
+    if(opts.codeOnly){
+      const cand = candidates.length === 1 ? candidates[0] : candidates.find(c => c.totalExact);
+      if(cand) return {card:cand.card, parsed:{...parsed, code:cand.code},
+        confidence:(cand.totalExact || parsed.codeExact) ? 'alta' : 'media', nameRead:''};
+      return null;
+    }
     const nameText = await readName(rot);
     for(const cand of candidates){
       const en = await cardNameEn(cand.card.id);
@@ -2210,9 +2264,11 @@ async function ocrScan(videoEl, onProgress, opts = {}){
     }
     return null;
   }
-  if(onProgress) onProgress('Leyendo el nombre…');
-  await loadNameBriefs().catch(()=>{});
-  if(!(opts.shouldStop && opts.shouldStop())){
+  if(!opts.codeOnly){
+    if(onProgress) onProgress('Leyendo el nombre…');
+    await loadNameBriefs().catch(()=>{});
+  }
+  if(!opts.codeOnly && !(opts.shouldStop && opts.shouldStop())){
     if(onProgress) onProgress('Leyendo los ataques…');
     const byAttacks = await evaluateByAttacks().catch(()=>null);
     if(byAttacks) return {...byAttacks, rawTexts, rejected};
@@ -2243,11 +2299,12 @@ async function ocrScan(videoEl, onProgress, opts = {}){
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
-    <span class="dymo green">Mesa de luz · v15</span><h1>Modo apertura</h1>
+    <span class="dymo green">Mesa de luz · v16</span><h1>Modo apertura</h1>
     <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, balanceo suave.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
       <button data-m="inspeccion">Inspección</button>
+      <button data-m="codigo">Solo código</button>
     </div>
     <div class="obj" style="margin:12px 0">
       <label style="margin-top:0">Producto que estás abriendo (para la factura de realidad)</label>
@@ -2331,7 +2388,12 @@ async function viewScan(){
   }};
   $$('#scan-mode button').forEach(b => b.addEventListener('click', () => {
     $$('#scan-mode button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); mode = b.dataset.m;
-    toast(mode==='inspeccion' ? 'Modo inspección: escanea en auto sin añadir' : 'Modo apertura: escanea y añade');
+    toast(mode==='inspeccion' ? 'Modo inspección: escanea en auto sin añadir'
+      : mode==='codigo' ? 'Solo código: acerca la carta hasta que el código llene la franja' : 'Modo apertura: escanea y añade');
+    document.querySelector('.scan-stage').classList.toggle('code-mode', mode==='codigo');
+    status.textContent = mode==='codigo'
+      ? 'Acerca la carta: el código (DLR 059/103) tiene que llenar la franja amarilla.'
+      : 'Escaneo continuo: pasa cartas por la guía.';
     resumeScanner();
   }));
   async function handleCard(card, confidence){
@@ -2341,8 +2403,11 @@ async function viewScan(){
     const inGoal = S.goals.some(g => goalContainsCard(g, card));
     const treat = suggestTreatment(card, {isNew:!wasOwned, inGoal});
     const kind = !wasOwned ? 'new' : (price >= 3 || treat.code==='venta' || treat.code==='toploader' ? 'hit' : 'bulk');
-    if(mode === 'apertura'){
-      addCopy(card.id, {treatment:treat.code, source:'escaner'});
+    let capturedCopy = null;
+    const defVariant = card.variants && card.variants.holo && !card.variants.normal ? 'holo'
+      : card.variants && card.variants.reverse && !card.variants.normal && !card.variants.holo ? 'reverse' : 'normal';
+    if(mode === 'apertura' || mode === 'codigo'){
+      capturedCopy = addCopy(card.id, {treatment:treat.code, source:'escaner', variant:defVariant});
       scanSession.items.push({cardId:card.id, name:card.name, image:card.image, wasOwned, price, inGoal});
       scanSession.label = $('#op-label').value; scanSession.cost = Number($('#op-cost').value)||0;
     }
@@ -2359,12 +2424,24 @@ async function viewScan(){
       <div class="row" style="margin-top:8px">${card.image?`<img src="${imgUrl(card)}" style="width:52px;border-radius:6px">`:''}
       <span class="grow"><b>${esc(card.name)}</b> <span class="muted small">${esc(card.set.name)} ${esc(card.localId)}</span><br>
       <span class="small">${p?`~${eur(p.trend ?? p.avg30)} · `:''}${esc(treat.label)}</span></span>
-      <button class="btn ghost small" id="tag-detail">Detalle</button></div></div>`;
+      <button class="btn ghost small" id="tag-detail">Detalle</button></div>
+      ${capturedCopy ? `<div class="variant-chips" role="group" aria-label="Variante de tu copia">
+        ${[['normal','Normal'],['holo','Holo'],['reverse','Reverse']].map(([v,l]) =>
+          `<button class="btn ghost small ${capturedCopy.variant===v?'on':''}" data-variant="${v}">${l}</button>`).join('')}
+      </div>` : ''}</div>`;
     $('#tag-detail').addEventListener('click', () => openCardDetail(card.id));
+    $$('#triage-slot [data-variant]').forEach(btn => btn.addEventListener('click', () => {
+      if(!capturedCopy) return;
+      setCopyVariant(capturedCopy, btn.dataset.variant);
+      $$('#triage-slot [data-variant]').forEach(x => x.classList.toggle('on', x === btn));
+      toast('Variante guardada: ' + btn.textContent);
+      clearTimeout($('#triage-slot')._t);
+      $('#triage-slot')._t = setTimeout(() => { $('#triage-slot').innerHTML = ''; }, 4000);
+    }));
     const slot = $('#triage-slot');
     const dismiss = () => { if(slot) slot.innerHTML = ''; };
     $('#tag-close').addEventListener('click', dismiss);
-    clearTimeout(slot._t); slot._t = setTimeout(dismiss, 7000); // no se queda infinito tapando la guía
+    clearTimeout(slot._t); slot._t = setTimeout(dismiss, capturedCopy ? 12000 : 7000); // tiempo para marcar holo; nunca infinito
     const stack = $('#session-stack');
     if(stack) stack.innerHTML = scanSession.items.map(i =>
       `<div>${i.image?`<img src="${i.image}/low.webp" alt="">`:''}<div class="tag-mini">${esc(i.name)}</div></div>`).join('');
@@ -2379,7 +2456,7 @@ async function viewScan(){
     try{
       const r = await ocrScan(video,
         msg => { if(manual) status.textContent = msg; },
-        {maxAttempts: manual ? 99 : 5, shouldStop: () => !alive(gen)});
+        {maxAttempts: manual ? 99 : (mode==='codigo' ? 8 : 5), codeOnly: mode==='codigo', shouldStop: () => !alive(gen)});
       if(!alive(gen)) return;
       if(r.card){
         const now = Date.now();
