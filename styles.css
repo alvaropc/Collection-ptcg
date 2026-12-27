@@ -390,3 +390,8 @@ main{padding:14px;max-width:980px;margin:0 auto}
 .variant-chips{display:flex;gap:6px;margin-top:8px}
 .variant-chips button{flex:1}
 .variant-chips button.on{background:var(--amber);color:#141414;border-color:var(--amber);font-weight:700}
+
+.picker-row{display:flex;gap:8px;margin-top:8px}
+.picker-card{flex:1;background:transparent;border:1px solid var(--line);border-radius:10px;color:inherit;padding:6px;cursor:pointer}
+.picker-card img{width:100%;border-radius:6px;display:block}
+.picker-card span{display:block;font-size:.72rem;margin-top:4px;line-height:1.25}

@@ -2086,7 +2086,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
   }
   const maxAttempts = opts.maxAttempts || attempts.length;
   const rawTexts = [], rejected = [];
-  let bestParsed = null, nameRead = '';
+  let bestParsed = null, nameRead = '', bestCandidates = null;
   const nameCache = {}; // rot -> texto OCR de la franja superior
   async function readName(rot){
     if(nameCache[rot] !== undefined) return nameCache[rot];
@@ -2160,8 +2160,8 @@ async function ocrScan(videoEl, onProgress, opts = {}){
     }
     if(!scored.length) return null;
     const strong = scored.filter(s => s.totalExact || s.codeMatch);
-    const pick = strong.length === 1 ? strong[0] : (scored.length === 1 ? scored[0] : null);
-    if(!pick) return null;
+    const pick = strong.length === 1 ? strong[0] : null;
+    if(!pick) return {candidates:scored.map(s => s.card), parsed, nameRead};
     return {card:pick.card, parsed:{...parsed, code:parsed.code || '—'},
       confidence:(pick.totalExact || pick.codeMatch) ? 'alta' : 'media', nameRead};
   }
@@ -2243,10 +2243,11 @@ async function ocrScan(videoEl, onProgress, opts = {}){
     }
     if(!candidates.length) return null;
     if(opts.codeOnly){
-      const cand = candidates.length === 1 ? candidates[0] : candidates.find(c => c.totalExact);
+      const cand = candidates.find(c => c.totalExact && parsed.codeExact);
       if(cand) return {card:cand.card, parsed:{...parsed, code:cand.code},
-        confidence:(cand.totalExact || parsed.codeExact) ? 'alta' : 'media', nameRead:''};
-      return null;
+        confidence:'alta', nameRead:''};
+      // Sin total exacto: no adivinar. Candidatas para que elija el.
+      return {candidates:candidates.map(c => c.card), parsed, nameRead:''};
     }
     const nameText = await readName(rot);
     for(const cand of candidates){
@@ -2286,20 +2287,24 @@ async function ocrScan(videoEl, onProgress, opts = {}){
     const parsed = parseCardCode(text, known);
     if(parsed && parsed.number){
       const byName = await evaluateByName(parsed).catch(()=>null);
-      if(byName) return {...byName, rawTexts, rejected};
+      if(byName && byName.card) return {...byName, rawTexts, rejected};
+      if(byName && byName.candidates && byName.candidates.length && !bestCandidates) bestCandidates = byName;
     }
     if(parsed && parsed.code){
       const hit = await evaluate(parsed, a.rot);
-      if(hit) return {...hit, rawTexts, rejected};
+      if(hit && hit.card) return {...hit, rawTexts, rejected};
+      if(hit && hit.candidates && hit.candidates.length && !bestCandidates) bestCandidates = hit;
       if(!bestParsed || (parsed.total && !bestParsed.total)) bestParsed = parsed;
     } else if(parsed && !bestParsed) bestParsed = parsed;
   }
+  if(bestCandidates) return {card:null, candidates:bestCandidates.candidates,
+    parsed:bestCandidates.parsed || bestParsed, rawTexts, rejected, nameRead};
   return {card:null, parsed:bestParsed, rawTexts, rejected, nameRead};
 }
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
-    <span class="dymo green">Mesa de luz · v16</span><h1>Modo apertura</h1>
+    <span class="dymo green">Mesa de luz · v17</span><h1>Modo apertura</h1>
     <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, balanceo suave.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
@@ -2467,6 +2472,32 @@ async function viewScan(){
         lastCaptured = {id:r.card.id, at:now, absent:false};
         await handleCard(r.card, r.confidence);
         status.textContent = 'Capturada: ' + r.card.name + ' (' + r.parsed.code + ' ' + r.parsed.number + '). Siguiente carta.';
+        return;
+      }
+      if(r.candidates && r.candidates.length){
+        const key = r.candidates.map(c=>c.id).join(',');
+        if(key !== lastCaptured.pickerKey){
+          lastCaptured.pickerKey = key;
+          const slot = $('#triage-slot');
+          slot.innerHTML = `<div class="triage-tag">
+            <button class="tag-close" id="tag-close" aria-label="Quitar aviso">×</button>
+            <span class="dymo amber">No estoy seguro · toca la tuya</span>
+            <div class="picker-row">${r.candidates.slice(0,4).map(c =>
+              `<button class="picker-card" data-pick="${esc(c.id)}">
+                ${c.image?`<img src="${imgUrl(c)}" alt="">`:''}
+                <span>${esc(c.name)}<br><small>${esc(c.set.name)} ${esc(c.localId)}</small></span>
+              </button>`).join('')}</div></div>`;
+          $('#tag-close').addEventListener('click', () => { slot.innerHTML=''; });
+          $$('#triage-slot [data-pick]').forEach(btn => btn.addEventListener('click', async () => {
+            const card = r.candidates.find(c => c.id === btn.dataset.pick);
+            slot.innerHTML = '';
+            lastCaptured = {id:card.id, at:Date.now(), absent:false};
+            await handleCard(card, 'alta');
+            status.textContent = 'Capturada: ' + card.name + '. Siguiente carta.';
+          }));
+          clearTimeout(slot._t); slot._t = setTimeout(() => { slot.innerHTML=''; lastCaptured.pickerKey=null; }, 20000);
+        }
+        status.textContent = 'Leí algo parecido a ' + (r.parsed ? (r.parsed.code||'') + ' ' + (r.parsed.number||'') : '') + ': toca tu carta en las candidatas.';
         return;
       }
       lastCaptured.absent = true;
