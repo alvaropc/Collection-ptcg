@@ -1935,7 +1935,7 @@ async function cardNameEn(id){
    El vídeo va con object-fit:cover, así que primero se calcula qué parte
    del frame se ve de verdad; recortar sobre el frame entero desplazaba
    la franja respecto a la guía (causa principal del fallo). */
-const GUIDE = {x:0.12, y:0.06, w:0.76, h:0.88, stripFrac:0.14};
+const GUIDE = {x:0.12, y:0.102, w:0.76, h:0.796, stripFrac:0.14}; // proporcion carta 63/88
 function visibleFrameRect(videoEl){
   const vw = videoEl.videoWidth, vh = videoEl.videoHeight;
   const stageW = videoEl.clientWidth || vw, stageH = videoEl.clientHeight || vh;
@@ -2243,7 +2243,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
-    <span class="dymo green">Mesa de luz · v14</span><h1>Modo apertura</h1>
+    <span class="dymo green">Mesa de luz · v15</span><h1>Modo apertura</h1>
     <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, balanceo suave.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
@@ -2256,7 +2256,13 @@ async function viewScan(){
     </div>
     <div class="scan-stage">
       <video id="scan-video" playsinline muted></video>
-      <div class="scan-guide"></div><div class="scan-strip"></div>
+      <div class="scan-guide">
+        <span class="corner tl"></span><span class="corner tr"></span>
+        <span class="corner bl"></span><span class="corner br"></span>
+        <span class="guide-cross"></span>
+        <span class="guide-nameband">nombre</span>
+        <span class="guide-midline"></span>
+      </div><div class="scan-strip"></div>
       <div id="capture-ball" class="searching" aria-hidden="true"><div class="ball-top"></div><div class="ball-band"></div><div class="ball-btn"></div></div>
       <button id="scan-mute" class="scan-mute" aria-label="Silenciar sonidos del escáner"></button>
       <div id="capture-fx" hidden><div class="fx-sweep"></div><div class="fx-ring"></div><div class="fx-flash"></div></div>
