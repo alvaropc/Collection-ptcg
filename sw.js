@@ -1,6 +1,8 @@
-/* Mesa del coleccionista service worker: app shell offline; catálogo/precios los cachea la app en localStorage. */
-const CACHE = 'mesa-shell-v12';
-const SHELL = ['./', './index.html', './styles.css?v=12', './app.js?v=12', './manifest.webmanifest', './icon.svg', './icon-maskable.svg', './sounds-data.js?v=12'];
+/* Mesa del coleccionista service worker: red primero para el shell
+   (las correcciones llegan al reabrir, sin quedarse en la version
+   cacheada), cache como respaldo offline. */
+const CACHE = 'mesa-shell-v13';
+const SHELL = ['./', './index.html', './styles.css?v=13', './app.js?v=13', './manifest.webmanifest', './icon.svg', './icon-maskable.svg', './sounds-data.js?v=13'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
@@ -11,7 +13,6 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET') return;
-  // API e imágenes de TCGdex: red primero, caché como respaldo
   if (url.hostname.endsWith('tcgdex.net')) {
     e.respondWith(fetch(e.request).then(res => {
       const copy = res.clone();
@@ -21,6 +22,10 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (url.origin === location.origin) {
-    e.respondWith(caches.match(e.request, {ignoreSearch:true}).then(hit => hit || fetch(e.request)));
+    e.respondWith(fetch(e.request).then(res => {
+      const copy = res.clone();
+      caches.open(CACHE).then(c => c.put(e.request, copy));
+      return res;
+    }).catch(() => caches.match(e.request, {ignoreSearch:true})));
   }
 });

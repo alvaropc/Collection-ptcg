@@ -2031,6 +2031,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
     {name:'franja alta',       fx:g.x, fy:stripY-stripH*0.4, fw:g.w, fh:stripH, rot:false, mode:'gray', psm:'6'},
     {name:'esquina',           fx:g.x, fy:cornerY, fw:g.w*0.52, fh:cornerH, rot:false, mode:'adaptive', psm:'11'},
     {name:'franja',            fx:g.x, fy:stripY,  fw:g.w,      fh:stripH,  rot:false, mode:'otsu',     psm:'6'},
+    {name:'línea código',      fx:g.x, fy:stripY+stripH*0.45, fw:g.w*0.6, fh:stripH*0.55, rot:false, mode:'gray', psm:'6'},
     {name:'franja del revés',  fx:g.x, fy:g.y,     fw:g.w,      fh:stripH,  rot:true,  mode:'gray',     psm:'6'},
     {name:'esquina del revés', fx:g.x+g.w*0.48, fy:g.y, fw:g.w*0.52, fh:cornerH, rot:true, mode:'gray', psm:'6'},
     {name:'franja del revés',  fx:g.x, fy:g.y,     fw:g.w,      fh:stripH,  rot:true,  mode:'adaptive', psm:'11'},
@@ -2116,6 +2117,74 @@ async function ocrScan(videoEl, onProgress, opts = {}){
     return {card:pick.card, parsed:{...parsed, code:parsed.code || '—'},
       confidence:(pick.totalExact || pick.codeMatch) ? 'alta' : 'media', nameRead};
   }
+  /* Guia entera en una pasada (psm 11): nombre blanco sobre color se
+     pierde ahi, pero ataques y numero Pokedex se leen incluso con
+     brillo/borrosidad (marcos degradados de la foto real 27-12). */
+  let guideTextCache = null;
+  async function readGuide(){
+    if(guideTextCache !== null) return guideTextCache;
+    const texts = [];
+    for(const mode of ['gray','inv']){
+      if(opts.shouldStop && opts.shouldStop()) break;
+      const canvas = preprocess(cropCanvas(videoEl, g.x, g.y, g.w, g.h, false), mode);
+      try{ await worker.setParameters({tessedit_pageseg_mode:'11',
+        tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/-' "}); }catch(e){}
+      const {data} = await worker.recognize(canvas);
+      const text = (data.text||'').replace(/\s+/g,' ').trim();
+      if(text) texts.push(text);
+      if(nameTokens(text).length >= 4) break;
+    }
+    guideTextCache = texts.join(' | ');
+    if(guideTextCache) rawTexts.push(guideTextCache.slice(0,120));
+    return guideTextCache;
+  }
+  /* Nombre + ataques con puntuacion por frase: «Veneno Torme» +
+     «Picotazo Sigil» solo encaja con una impresion. Umbral alto:
+     una captura equivocada es peor que ninguna. */
+  function scoreAttack(readToks, atkName){
+    const toks = nameTokens(atkName); let best = 0;
+    for(let i=0;i<readToks.length;i++){
+      let sc = 0, matched = 0;
+      for(let j=0;j<toks.length && i+j<readToks.length;j++){
+        if(readToks[i+j] === toks[j]){ sc += 3; matched++; }
+        else if(tokenSimilar(readToks[i+j], toks[j])){ sc += 1; matched++; }
+        else break;
+      }
+      if(matched > 1) sc += (matched-1)*2;
+      if(sc > best) best = sc;
+    }
+    return best;
+  }
+  async function evaluateByAttacks(){
+    let briefs = await loadNameBriefs();
+    const guide = await readGuide();
+    if(!briefs.length){
+      // Especie por numero Pokedex impreso («N 0168 Pokemon Pata Larga»)
+      const m = guide.match(/\b0?(\d{3,4})\b/);
+      const dex = m ? parseInt(m[1],10) : 0;
+      if(dex >= 1 && dex <= SPECIES.length){
+        const list = await searchCards(SPECIES[dex-1]).catch(()=>[]);
+        briefs = list.filter(b => nameTokens(b.name).some(w => tokenSimilar(w, normName(SPECIES[dex-1]))));
+        nameBriefs = briefs;
+        if(briefs.length && !nameRead) nameRead = SPECIES[dex-1] + ' (Pokédex ' + dex + ')';
+      }
+    }
+    if(!briefs.length) return null;
+    const readToks = nameTokens(guide);
+    if(!readToks.length) return null;
+    const scored = [];
+    for(const b of briefs){
+      const card = await getCard(b.id).catch(()=>null);
+      if(!card || !card.attacks) continue;
+      const score = card.attacks.reduce((a,atk) => a + scoreAttack(readToks, atk.name), 0);
+      if(score) scored.push({card, score});
+    }
+    scored.sort((a,b) => b.score - a.score);
+    if(!scored.length || scored[0].score < 6) return null;
+    if(scored.length > 1 && scored[1].score > scored[0].score - 3) return null;
+    return {card:scored[0].card, parsed:{code:'—', number:scored[0].card.localId},
+      confidence:'media', nameRead};
+  }
   async function evaluate(parsed, rot){
     const codes = [parsed.code];
     if(parsed.total) for(const c of known) if(c !== parsed.code && editDistance1(parsed.code, c)) codes.push(c);
@@ -2143,6 +2212,11 @@ async function ocrScan(videoEl, onProgress, opts = {}){
   }
   if(onProgress) onProgress('Leyendo el nombre…');
   await loadNameBriefs().catch(()=>{});
+  if(!(opts.shouldStop && opts.shouldStop())){
+    if(onProgress) onProgress('Leyendo los ataques…');
+    const byAttacks = await evaluateByAttacks().catch(()=>null);
+    if(byAttacks) return {...byAttacks, rawTexts, rejected};
+  }
   for(let i=0; i<Math.min(maxAttempts, attempts.length); i++){
     if(opts.shouldStop && opts.shouldStop()) break;
     const a = attempts[i];
@@ -2169,7 +2243,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
-    <span class="dymo green">Mesa de luz</span><h1>Modo apertura</h1>
+    <span class="dymo green">Mesa de luz · v13</span><h1>Modo apertura</h1>
     <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, balanceo suave.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
@@ -2320,14 +2394,11 @@ async function viewScan(){
         if(r.parsed && r.parsed.code){
           $('#man-code').value = r.parsed.code; $('#man-num').value = r.parsed.number;
           status.textContent = 'Leí ' + r.parsed.code + ' ' + r.parsed.number + ' pero no la acepto sin verificar.' + rej + ' Revisa abajo o busca por nombre. OCR: «' + raw + '»';
-          $('#man-num').focus(); $('#man-num').select();
         } else if(r.parsed && r.parsed.number){
           $('#man-num').value = r.parsed.number;
           status.textContent = 'Leí el número ' + r.parsed.number + ' pero no el código.' + rej + ' Escríbelo abajo (ej. DLR). OCR: «' + raw + '»';
-          $('#man-code').focus();
         } else {
           status.textContent = 'No leí el código.' + rej + ' Carta recta, código en la franja amarilla, sin brillo. OCR: «' + (raw || 'nada') + '»';
-          $('#man-code').focus();
         }
       } else {
         const raw = r.rawTexts.join(' | ').slice(0,70);
@@ -2337,7 +2408,6 @@ async function viewScan(){
       }
     }catch(e){
       status.textContent = 'OCR no disponible: ' + e.message + '. Reintentando en el siguiente ciclo; fallback manual abajo.';
-      if(manual) $('#man-code').focus();
       await new Promise(r => setTimeout(r, 3000)); // no martillear si el OCR no arranca
     } finally{ busy = false; }
   }
@@ -2912,5 +2982,11 @@ const VIEWS = {home:viewHome, explore:viewExplore, serie:viewSerie, set:viewSet,
 renderSyncPill();
 go('home');
 if('serviceWorker' in navigator && location.protocol.startsWith('http')){
-  navigator.serviceWorker.register('sw.js').catch(()=>{});
+  let swReloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if(swReloaded) return; swReloaded = true; location.reload();
+  });
+  navigator.serviceWorker.register('sw.js')
+    .then(reg => reg.update().catch(()=>{}))
+    .catch(()=>{});
 }
