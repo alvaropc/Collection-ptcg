@@ -1740,8 +1740,24 @@ async function startCamera(videoEl){
 }
 async function getOcr(){
   if(ocrWorker) return ocrWorker;
-  if(!window.Tesseract) throw new Error('Tesseract.js aún cargando o sin conexión');
-  ocrWorker = await Tesseract.createWorker('eng');
+  // jsdelivr devolvía 403 (27-12-2026): sin script no había OCR y el
+  // auto fallaba en silencio. Todo el OCR va por unpkg, con reintento.
+  if(!window.Tesseract){
+    await new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://unpkg.com/tesseract.js@5.1.1/dist/tesseract.min.js';
+      s.onload = resolve; s.onerror = () => reject(new Error('no se pudo descargar el OCR'));
+      document.head.appendChild(s);
+    });
+  }
+  try{
+    ocrWorker = await Tesseract.createWorker('eng', 1, {
+      workerPath: 'https://unpkg.com/tesseract.js@5.1.1/dist/worker.min.js',
+      corePath: 'https://unpkg.com/tesseract.js-core@5.1.0',
+      langPath: 'https://unpkg.com/@tesseract.js-data/eng@1.0.0/4.0.0_best_int',
+      gzip: true,
+    });
+  }catch(e){ ocrWorker = null; throw new Error('OCR no arrancó: ' + e.message); }
   await ocrWorker.setParameters({tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/- '});
   return ocrWorker;
 }
@@ -2234,8 +2250,8 @@ async function viewScan(){
   }};
   $$('#scan-mode button').forEach(b => b.addEventListener('click', () => {
     $$('#scan-mode button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); mode = b.dataset.m;
-    if(mode==='inspeccion'){ stopLoop(); toast('Modo inspección: pulsa Escanear ahora, sin añadir'); }
-    else resumeScanner();
+    toast(mode==='inspeccion' ? 'Modo inspección: escanea en auto sin añadir' : 'Modo apertura: escanea y añade');
+    resumeScanner();
   }));
   async function handleCard(card, confidence){
     if(!video.isConnected) return; // navegó fuera mientras resolvía: ni añade ni suena
@@ -2272,7 +2288,7 @@ async function viewScan(){
     if(stack) stack.innerHTML = scanSession.items.map(i =>
       `<div>${i.image?`<img src="${i.image}/low.webp" alt="">`:''}<div class="tag-mini">${esc(i.name)}</div></div>`).join('');
     const closeBtn = $('#close-opening'); if(closeBtn) closeBtn.disabled = !scanSession.items.length;
-    setTimeout(() => { if(video.isConnected && loopOn && !paused && mode==='apertura') ballState('searching'); }, 1100);
+    setTimeout(() => { if(video.isConnected && loopOn && !paused) ballState('searching'); }, 1100);
   }
   /* Un intento de escaneo. En bucle usa solo los intentos rápidos; el
      disparo manual agota todas las variantes y deja fallback con foco. */
@@ -2320,11 +2336,13 @@ async function viewScan(){
           (raw ? ' Abajo leí: «' + raw + '».' : '');
       }
     }catch(e){
-      if(manual){ status.textContent = 'OCR no disponible: ' + e.message + '. Fallback manual abajo.'; $('#man-code').focus(); }
+      status.textContent = 'OCR no disponible: ' + e.message + '. Reintentando en el siguiente ciclo; fallback manual abajo.';
+      if(manual) $('#man-code').focus();
+      await new Promise(r => setTimeout(r, 3000)); // no martillear si el OCR no arranca
     } finally{ busy = false; }
   }
   async function loop(gen){
-    while(alive(gen) && loopOn && !paused && mode === 'apertura'){
+    while(alive(gen) && loopOn && !paused){
       ballState('searching');
       if(camStream) startWobble();
       await attempt(false, gen);
@@ -2336,7 +2354,7 @@ async function viewScan(){
     stopWobble();
   }
   function startLoop(){
-    if(mode !== 'apertura' || paused) return;
+    if(paused) return;
     loopOn = true;
     $('#scan-auto').textContent = 'Pausar auto';
     loop(++loopGen);
@@ -2353,7 +2371,7 @@ async function viewScan(){
       if(!camStream) await startCamera(video);
       if(paused || !video.isConnected) return; // pausado/navegado durante el arranque
       status.textContent = 'Escaneo continuo: pasa cartas por la guía.';
-      if(mode === 'apertura') startLoop();
+      startLoop();
     }catch(e){
       if(video.isConnected && !paused){
         status.textContent = 'Sin cámara (' + e.message + '). Usa el fallback manual: funciona igual de bien para registrar.';
@@ -2363,7 +2381,7 @@ async function viewScan(){
   }
   $('#scan-shot').addEventListener('click', async () => {
     try{ ac(); }catch(e){}
-    if(!camStream){ await resumeScanner(); if(mode==='inspeccion') stopLoop(); }
+    if(!camStream){ await resumeScanner(); }
     attempt(true, loopGen);
   });
   $('#scan-auto').addEventListener('click', () => { if(loopOn && !paused) stopLoop(); else resumeScanner(); });
