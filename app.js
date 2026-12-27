@@ -71,7 +71,11 @@ const getSet = id => api('/sets/' + encodeURIComponent(id));
 const getCard = (id, force=false) => api('/cards/' + encodeURIComponent(id), {force, ttl:1000*60*60*12});
 async function searchCards(q){
   q = q.trim(); if(!q) return [];
-  return api('/cards?name=' + encodeURIComponent(q), {ttl:1000*60*60*24});
+  const list = await api('/cards?name=' + encodeURIComponent(q), {ttl:1000*60*60});
+  // Promos y expansiones recientes primero: la promo de la ETB (mep-117)
+  // quedaba la 17a de los Kyogre y no salia en los 12 primeros.
+  const rank = id => /^(mep|svp)-/.test(id) ? 0 : /^me\d/.test(id) ? 1 : /^sv\d/.test(id) ? 2 : 3;
+  return [...list].sort((a,b) => rank(a.id) - rank(b.id));
 }
 const imgUrl = (card, q='low') => card && card.image ? card.image + '/' + q + '.webp' : '';
 
@@ -1802,7 +1806,7 @@ async function getOcr(){
   return ocrWorker;
 }
 /* OCR-PURE-START — funciones puras, testeables en Node (tests/ocr-parse.test.mjs) */
-const KNOWN_SET_CODES = ['DLR','MEG','PFL','ASC','POR','SVI','PAL','OBF','MEW','PAR','PAF','TEF','TWM','SFA','SCR','SSP','PRE','JTG','DRI','BLK','WHT'];
+const KNOWN_SET_CODES = ['DLR','MEG','PFL','ASC','POR','MEP','SVP','SVI','PAL','OBF','MEW','PAR','PAF','TEF','TWM','SFA','SCR','SSP','PRE','JTG','DRI','BLK','WHT'];
 function editDistance1(a,b){
   if(Math.abs(a.length-b.length)>1) return false;
   if(a===b) return true;
@@ -1934,7 +1938,7 @@ async function ensureSetCodeMap(){
         setCodeMap[detail.d.abbreviation.official.toUpperCase()] = s.id;
     }
   }catch(e){ /* sin red: quedan los códigos conocidos */ }
-  Object.assign(setCodeMap, {DLR:'me06', MEG:'me01', PFL:'me02', ASC:'me02.5', POR:'me03', SVI:'sv01'});
+  Object.assign(setCodeMap, {DLR:'me06', MEG:'me01', PFL:'me02', ASC:'me02.5', POR:'me03', MEP:'mep', SVP:'svp', SVI:'sv01'});
   return setCodeMap;
 }
 async function resolveCode(code, number, total){
@@ -2246,6 +2250,10 @@ async function ocrScan(videoEl, onProgress, opts = {}){
       const cand = candidates.find(c => c.totalExact && parsed.codeExact);
       if(cand) return {card:cand.card, parsed:{...parsed, code:cand.code},
         confidence:'alta', nameRead:''};
+      // Promo sin total impreso (MEP 117): codigo exacto + unica candidata.
+      if(parsed.codeExact && !parsed.total && candidates.length === 1)
+        return {card:candidates[0].card, parsed:{...parsed, code:candidates[0].code},
+          confidence:'media', nameRead:''};
       // Sin total exacto: no adivinar. Candidatas para que elija el.
       return {candidates:candidates.map(c => c.card), parsed, nameRead:''};
     }
@@ -2304,7 +2312,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
-    <span class="dymo green">Mesa de luz · v17</span><h1>Modo apertura</h1>
+    <span class="dymo green">Mesa de luz · v18</span><h1>Modo apertura</h1>
     <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, balanceo suave.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
@@ -2608,7 +2616,7 @@ async function viewScan(){
     deb = setTimeout(async () => {
       const q = e.target.value.trim(); if(q.length<2) return;
       const list = await searchCards(q).catch(()=>[]);
-      $('#man-res').innerHTML = list.slice(0,12).map(c=>cardTile(c)).join('');
+      $('#man-res').innerHTML = list.slice(0,30).map(c=>cardTile(c)).join('');
       $$('#man-res [data-card]').forEach(el => el.addEventListener('click', async () => {
         handleCard(await getCard(el.dataset.card));
       }));
