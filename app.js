@@ -78,9 +78,19 @@ async function searchCards(q){
   const rank = id => /^(mep|svp)-/.test(id) ? 0 : /^me\d/.test(id) ? 1 : /^sv\d/.test(id) ? 2 : 3;
   return [...list].sort((a,b) => rank(a.id) - rank(b.id));
 }
+/* TCGdex tarda en subir imagen de promos nuevas (Kyogre MEP 117 sin
+   imagen en ningun idioma). Limitless si la tiene, en espanol:
+   tpci/MEP/MEP_117_R_ES_LG.png. Se intenta ese patron para promos. */
+const limitlessImg = card => {
+  if(!card || !card.set) return '';
+  const set = String(card.set.id || '').toUpperCase();
+  if(!/^(MEP|SVP|SMP|XYP)$/.test(set)) return '';
+  const num = String(card.localId || '').replace(/\D/g,'').padStart(3,'0');
+  return `https://limitlesstcg.nyc3.cdn.digitaloceanspaces.com/tpci/${set}/${set}_${num}_R_ES_LG.png`;
+};
 const imgUrl = (card, q='low') => card && card.image ? card.image + '/' + q + '.webp'
-  : (card && S.imageOverrides && S.imageOverrides[card.id]) || '';
-const hasImg = card => !!(card && (card.image || (S.imageOverrides && S.imageOverrides[card.id])));
+  : limitlessImg(card) || (card && S.imageOverrides && S.imageOverrides[card.id]) || '';
+const hasImg = card => !!imgUrl(card);
 
 /* precio Cardmarket de una carta (trend; holo si variante holo/reverse) */
 function cardPrice(card, variant){
@@ -1143,10 +1153,6 @@ async function openCardDetail(cardId){
         <button class="btn ghost small" id="manual-price-save">Guardar precio</button>
       </div>
       ${p && p.manual ? '<p class="tiny muted">Precio puesto por ti; manda sobre TCGdex hasta que lo borres (déjalo vacío y guarda).</p>' : ''}
-      ${!card.image ? `<div class="row" style="margin-top:8px">
-        <label class="btn ghost small" for="card-photo" style="margin:0">Poner foto de mi carta</label>
-        <input id="card-photo" type="file" accept="image/*" capture="environment" hidden>
-      </div>` : ''}
     </div>
     <div class="obj" style="margin:10px 0"><span class="dymo green">Tratamiento sugerido</span>
       <p style="margin:8px 0 2px"><b>${esc(treat.label)}</b></p><p class="small muted" style="margin:0">${esc(treat.why)}</p>
@@ -2350,7 +2356,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
-    <span class="dymo green">Mesa de luz · v19</span><h1>Modo apertura</h1>
+    <span class="dymo green">Mesa de luz · v20</span><h1>Modo apertura</h1>
     <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, balanceo suave.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
