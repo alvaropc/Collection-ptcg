@@ -168,7 +168,10 @@ main{padding:14px;max-width:980px;margin:0 auto}
 #sheet{position:fixed;left:0;right:0;bottom:0;z-index:51;max-height:92dvh;overflow:auto;
   background:var(--mat2);border-top:1px solid var(--line);border-radius:20px 20px 0 0;padding:16px 16px calc(20px + env(safe-area-inset-bottom))}
 @media(min-width:760px){#sheet{left:50%;right:auto;transform:translateX(-50%);width:680px;border-radius:20px;bottom:24px}}
-.sheet-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px}
+.sheet-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px;
+  position:sticky;top:-16px;background:var(--mat2);padding:10px 0 8px;z-index:2}
+.tag-close{position:absolute;top:6px;right:6px;width:34px;height:34px;border-radius:50%;
+  background:#232a33;color:#fff;border:1px solid var(--line);font-size:20px;line-height:1;cursor:pointer}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--tabbar-h) + 18px);z-index:60;
   background:#0c0e11;color:#fff;border:1px solid var(--amber);padding:11px 16px;border-radius:12px;font-size:.9rem;
   box-shadow:0 12px 30px rgba(0,0,0,.5);max-width:92vw;text-align:center}
@@ -334,4 +337,38 @@ main{padding:14px;max-width:980px;margin:0 auto}
   .countdown{font-size:.85rem}
   .spark{width:84px}
   .spine{height:176px}
+}
+
+/* ---------- valoración de producto: sello y etiqueta de estantería ---------- */
+.seal{display:inline-grid;place-items:center;flex:none;width:26px;height:26px;border-radius:50%;
+  font-weight:900;font-size:.78rem;letter-spacing:0;transform:rotate(-8deg);
+  border:2px solid currentColor;box-shadow:inset 0 0 0 2px rgba(0,0,0,.35);
+  background:rgba(0,0,0,.25);vertical-align:-7px}
+.seal-a{color:var(--green)}
+.seal-b{color:#a8d94e}
+.seal-c{color:var(--amber)}
+.seal-d{color:var(--red)}
+.prod-chip{display:inline-flex;align-items:center;gap:7px;padding:5px 12px 5px 6px;color:var(--ink)}
+.prod-chip .seal{width:22px;height:22px;font-size:.68rem}
+.rating-line{display:flex;align-items:center;gap:9px;margin-top:10px;font-size:.85rem;color:var(--muted)}
+.rating-line b{color:var(--ink)}
+.shelf-labels{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.shelf-label{display:flex;align-items:center;gap:12px;background:linear-gradient(170deg,#f6efdc,var(--ticket));
+  color:var(--ticket-ink);border-radius:4px;padding:10px 12px;position:relative;
+  box-shadow:0 6px 16px rgba(0,0,0,.35)}
+.shelf-label:nth-child(odd){transform:rotate(-.4deg)}
+.shelf-label:nth-child(even){transform:rotate(.35deg)}
+.shelf-label::before{content:"";position:absolute;left:0;top:0;bottom:0;width:6px;
+  background:repeating-linear-gradient(180deg,rgba(42,38,32,.35) 0 4px,transparent 4px 9px)}
+.shelf-label .seal{width:38px;height:38px;font-size:1rem;background:rgba(255,255,255,.35);
+  box-shadow:inset 0 0 0 2px rgba(255,255,255,.5)}
+.shelf-label .seal-a{color:#1d7a4c}.shelf-label .seal-b{color:#5d8a1e}
+.shelf-label .seal-c{color:#b57a10}.shelf-label .seal-d{color:#c23a32}
+.shelf-why{font-size:.8rem;color:#5c5546}
+.shelf-price{flex:none;text-align:right;font-weight:900;font-size:1.02rem;line-height:1.25}
+.shelf-perpack{font-size:.72rem;font-weight:600;color:#5c5546}
+@media (max-width:380px){
+  .shelf-label{gap:9px;padding:9px 10px}
+  .shelf-label .seal{width:32px;height:32px;font-size:.88rem}
+  .shelf-price{font-size:.92rem}
 }

@@ -523,6 +523,114 @@ function alertsOnOpen(){
 }
 
 
+
+/* ---------- VALORACIÓN DE PRODUCTO: sello de tienda ----------
+   Escala A-D por formato, no por expansión: manda el €/sobre.
+   goodMax = precio bueno de referencia en España; null = no hay precio
+   bueno, se compra por la promo o para regalar, no por los sobres. */
+const PRODUCT_RATINGS = [
+  {key:'display', name:'Display · 36 sobres', grade:'A', packs:36, goodMax:170, perPack:'~4,7 €/sobre',
+   verdict:'El mejor €/sobre', why:'Si está a PVP o cerca, nada lo bate. Muchos duplicados, eso sí.'},
+  {key:'halfbox', name:'Media caja · 18 sobres', grade:'A−', packs:18, goodMax:90, perPack:'~5,0 €/sobre',
+   verdict:'Muy buena', why:'Casi el €/sobre del display sin soltar tanto dinero.'},
+  {key:'bundle', name:'Booster Bundle · 6 sobres', grade:'B+', packs:6, goodMax:35, perPack:'~5,8 €/sobre',
+   verdict:'La compra mensual sensata', why:'Solo sobres, sin cartón de relleno. El formato de cada mes.'},
+  {key:'etb', name:'ETB · 9 sobres', grade:'B', packs:9, goodMax:65, perPack:'~7,2 €/sobre, con extras',
+   verdict:'Buena, la primera', why:'Promo, fundas y caja la salvan una vez por expansión. Repetirla baja a C+.'},
+  {key:'blister', name:'Blíster · 3 sobres + promo', grade:'B−', packs:3, goodMax:20, perPack:'~6,7 €/sobre',
+   verdict:'Aceptable a PVP', why:'La promo endulza; por encima de 20 € ya no.'},
+  {key:'japanese', name:'Caja japonesa · 30 sobres de 5', grade:'B−', packs:30, goodMax:65, perPack:'~2,2 €/sobre de 5 cartas',
+   verdict:'Mucho por poco, en japonés', why:'Barata por carta; el hit japonés se vende peor aquí.'},
+  {key:'pack', name:'Sobre suelto', grade:'C+', packs:1, goodMax:6, perPack:'4,50–6 € el sobre',
+   verdict:'Solo a PVP y en tienda fiable', why:'De desconocidos puede venir pesado o resellado.'},
+  {key:'prerelease', name:'Caja de presentación', grade:'C+', packs:4, goodMax:30, perPack:'~6–7 €/sobre, con mazo',
+   verdict:'Para jugar el evento', why:'Vale por la presentación y la promo, no por los sobres.'},
+  {key:'deck', name:'Mazo preconstruido', grade:'C', packs:0, goodMax:30, perPack:'sin sobres',
+   verdict:'Solo si quieres jugar', why:'60 cartas listas y cero emoción de sobre.'},
+  {key:'collection', name:'Colección · promo + pocos sobres', grade:'C−', packs:null, goodMax:null, perPack:'~7–10 €/sobre',
+   verdict:'Pagas la promo', why:'Si el Pokémon de la promo no te encanta, no compensa.'},
+  {key:'premium', name:'Colección premium / ultra', grade:'D+', packs:null, goodMax:null, perPack:'~7,5–10 €/sobre',
+   verdict:'Pagas promo y cartón', why:'Caja bonita, €/sobre malo. Solo si te encanta.'},
+  {key:'tin', name:'Lata / caja metálica', grade:'D', packs:null, goodMax:null, perPack:'~7–10 €/sobre',
+   verdict:'No suele rentar', why:'La lata se queda; el €/sobre es de los peores. Para regalar.'},
+  {key:'minitin', name:'Minilata · 2 sobres', grade:'D', packs:2, goodMax:null, perPack:'~7,5–9 €/sobre',
+   verdict:'Bonita, mala compra', why:'Dos sobres a precio de casi tres. Solo por el diseño.'},
+  {key:'giftbox', name:'Caja regalo / minisobres', grade:'D', packs:null, goodMax:null, perPack:'minisobres de 3 cartas',
+   verdict:'Para compartir, no para coleccionar', why:'Pensada para regalar; el contenido es testimonial.'},
+];
+const ratingByKey = k => PRODUCT_RATINGS.find(r => r.key === k) || null;
+/* Clasifica un producto por su formato. Sin encaje claro: null, sin sello
+   antes que sello inventado. */
+function classifyProduct(text){
+  const t = ' ' + norm(text).replace(/[^a-z0-9]+/g,' ') + ' ';
+  if(/ por anunciar | otro sellado /.test(t)) return null;
+  if(/minilata|mini lata/.test(t)) return ratingByKey('minitin');
+  if(/lata|metalica| tin /.test(t)) return ratingByKey('tin');
+  if(/ultra ?premium|premium/.test(t)) return ratingByKey('premium');
+  if(/coleccion/.test(t)) return ratingByKey('collection');
+  if(/media caja|18 sobres|half/.test(t)) return ratingByKey('halfbox');
+  if(/display|36 sobres/.test(t)) return ratingByKey('display');
+  if(/bundle|lote de sobres|6 sobres/.test(t)) return ratingByKey('bundle');
+  if(/ etb |elite trainer|entrenador elite/.test(t)) return ratingByKey('etb');
+  if(/japones|japon|high class/.test(t)) return ratingByKey('japanese');
+  if(/presentacion|prerelease|build battle/.test(t)) return ratingByKey('prerelease');
+  if(/blister|3 sobres/.test(t)) return ratingByKey('blister');
+  if(/mazo|deck|baraja/.test(t)) return ratingByKey('deck');
+  if(/caja regalo|minisobre|san valentin/.test(t)) return ratingByKey('giftbox');
+  if(/sobre|booster/.test(t)) return ratingByKey('pack');
+  return null;
+}
+function sealHtml(r){
+  if(!r) return '';
+  return `<span class="seal seal-${r.grade[0].toLowerCase()}" title="${esc(r.name)}: ${esc(r.verdict)}">${esc(r.grade)}</span>`;
+}
+function productChip(p){
+  const r = classifyProduct(p);
+  return `<span class="chip prod-chip">${sealHtml(r)}${esc(p)}</span>`;
+}
+function ratingLineHtml(r){
+  if(!r) return '';
+  const good = r.goodMax ? `precio bueno ≤ ${eur(r.goodMax)}` : 'sin precio bueno: por la promo o para regalar';
+  return `<div class="rating-line">${sealHtml(r)}<span><b>${esc(r.verdict)}</b> · ${esc(r.perPack)} · ${good}</span></div>`;
+}
+/* ¿El precio metido está por encima del precio bueno de referencia? */
+function priceCheckHtml(r, price, target){
+  if(!r || !r.goodMax) return '';
+  const lines = [];
+  if(price != null && price > r.goodMax)
+    lines.push(`<div class="dymo red" style="margin-top:8px">caro para lo que es · bueno ≤ ${eur(r.goodMax)}</div>`);
+  else if(price != null)
+    lines.push(`<div class="dymo green" style="margin-top:8px">a precio bueno (≤ ${eur(r.goodMax)})</div>`);
+  if(target && target > r.goodMax)
+    lines.push(`<div class="dymo red" style="margin-top:8px">tu objetivo supera el precio bueno (≤ ${eur(r.goodMax)})</div>`);
+  return lines.join('');
+}
+function ratingForTracker(t){
+  let r = classifyProduct(t.productType || '') || classifyProduct(t.label || '');
+  if(r && r.key === 'etb'){
+    const repeated = S.trackers.some(x => x.id !== t.id && x.kind === 'sealed' &&
+      (classifyProduct(x.productType||'')||{}).key === 'etb' &&
+      norm(x.setName||'') === norm(t.setName||'') && t.setName);
+    if(repeated) r = {...r, grade:'C+', verdict:'ETB repetida',
+      why:'La segunda de la expansión: pagas otra vez promo, fundas y caja.'};
+  }
+  return r;
+}
+function viewRatings(){
+  view.innerHTML = `<span class="dymo amber">Etiqueta de estantería</span><h1>Qué merece la pena</h1>
+    <p class="small muted">Sello por formato, no por expansión: manda el €/sobre. Precios buenos de referencia en España.</p>
+    <div class="shelf-labels">${PRODUCT_RATINGS.map(r => `
+      <div class="shelf-label">
+        ${sealHtml(r)}
+        <span class="grow"><b>${esc(r.name)}</b> · ${esc(r.verdict)}<br>
+        <span class="shelf-why">${esc(r.why)}</span></span>
+        <span class="shelf-price">${r.goodMax ? '≤ ' + eur(r.goodMax) : 'solo por la promo'}<br>
+        <span class="shelf-perpack">${esc(r.perPack)}</span></span>
+      </div>`).join('')}</div>
+    <p class="small muted" style="margin-top:12px">Regla corta: sobres antes que cartón. Bundle cada mes, una ETB por expansión que te guste, display ahorrando. Latas y colecciones, solo si la promo te encanta.</p>
+    ${FOOTER}`;
+}
+
 /* ---------- LO QUE VIENE: próximas expansiones y productos ----------
    Lista editable investigada el 26-12-2026. Estado: 'oficial' = fecha
    publicada por The Pokémon Company; 'reportado' = prensa especializada /
@@ -600,7 +708,7 @@ function upcomingRow(u){
       <div class="small muted">${u.date ? fmtDate(u.date) : 'Fecha por anunciar'}</div></span>
       <span class="countdown">${esc(countdownLabel(u.date))}</span></div>
     <p class="small" style="margin:8px 0 6px">${esc(u.detail)}</p>
-    <div class="chips" style="margin:0">${(u.products||[]).map(p=>`<span class="chip">${esc(p)}</span>`).join('')}</div>
+    <div class="chips" style="margin:0">${(u.products||[]).map(productChip).join('')}</div>
     <div class="row wrap" style="margin-top:8px">
       <button class="btn ghost small" data-track-sealed="${esc(u.name)}">Seguir un producto</button>
       <a class="btn ghost small" href="${esc(u.source)}" target="_blank" rel="noopener">Fuente</a>
@@ -608,8 +716,10 @@ function upcomingRow(u){
 }
 async function viewUpcoming(){
   view.innerHTML = `<span class="dymo amber">Calendario</span><h1>Lo que viene</h1>
-    <p class="small muted">Próximas expansiones y productos tras Dominio Delta. Información del ${UPCOMING_INFO_DATE}; lo reportado puede moverse.</p>
-    <div id="upcoming-list" class="list"><p class="muted">Cargando…</p></div>${FOOTER}`;
+    <p class="small muted">Próximas expansiones y productos tras Dominio Delta. Información del ${UPCOMING_INFO_DATE}; lo reportado puede moverse. Cada producto lleva su sello: A merece la pena, D es cartón bonito.</p>
+    <button class="btn ghost small" data-go="ratings">Qué merece la pena: la escala</button>
+    <div id="upcoming-list" class="list" style="margin-top:12px"><p class="muted">Cargando…</p></div>${FOOTER}`;
+  $$('[data-go]', view).forEach(b => b.addEventListener('click', () => go(b.dataset.go)));
   const list = await upcomingAll();
   const el = $('#upcoming-list'); if(!el) return;
   el.innerHTML = list.map(upcomingRow).join('') || '<div class="empty-note">Nada anunciado por ahora.</div>';
@@ -683,6 +793,7 @@ function trackerRow(t){
       ${t.paidPrice ? '<br>pagaste ' + eur(t.paidPrice) + (p!=null ? ' · ' + pctLabel(t.paidPrice,p) : '') : ''}
       ${t.targetPrice ? '<br>objetivo ' + eur(t.targetPrice) : ''}
       </span></div>
+    ${t.kind==='sealed' ? ratingLineHtml(ratingForTracker(t)) + priceCheckHtml(ratingForTracker(t), p, t.targetPrice) : ''}
     ${alert10 ? `<div class="dymo ${p>prev?'green':'red'}" style="margin-top:8px">${p>prev?'subió':'bajó'} más del 10% desde tu última visita</div>` : ''}
     ${atTarget ? '<div class="dymo green" style="margin-top:8px">a tu precio objetivo</div>' : ''}
     <div class="row wrap" style="margin-top:10px">
@@ -754,11 +865,12 @@ function trackCardSheet(card){
 }
 async function sealedTrackerSheet(presetSet){
   const sets = await getSets().catch(()=>[]);
-  const types = ['ETB','Booster Bundle','Display 36 sobres','Blíster 3 sobres','Sobre suelto','Colección premium','Lata','Caja japonesa','Otro sellado'];
+  const types = ['Display 36 sobres','Media caja 18 sobres','Booster Bundle','ETB','Blíster 3 sobres','Caja japonesa','Sobre suelto','Mazo preconstruido','Colección premium','Lata','Minilata','Otro sellado'];
   openSheet(`<div class="sheet-head"><span class="dymo">Seguir sellado</span>
     <button class="btn ghost small" id="sc">Cerrar</button></div>
     <p class="small muted">Precio manual: lo miras en Cardmarket y lo metes aquí. La app guarda tu historial.</p>
     <label>Producto</label><select id="se-type">${types.map(t=>`<option>${t}</option>`).join('')}</select>
+    <div id="se-rating"></div>
     <label>Expansión</label><select id="se-set">
       ${[...sets].reverse().map(s=>`<option ${presetSet && norm(presetSet).includes(norm(s.name))?'selected':''}>${esc(s.name)}</option>`).join('')}
       <option>Otra / futura</option></select>
@@ -770,6 +882,19 @@ async function sealedTrackerSheet(presetSet){
     </div>
     <button class="btn" id="se-save" style="width:100%;margin-top:14px">Seguir producto</button>`);
   $('#sc').addEventListener('click', closeSheet);
+  const paintRating = () => {
+    const r = classifyProduct($('#se-type').value);
+    const price = Number($('#se-price').value) || null;
+    const target = Number($('#se-target').value) || 0;
+    $('#se-rating').innerHTML = r
+      ? ratingLineHtml(r) + `<p class="tiny muted" style="margin:4px 0 0">${esc(r.why)}</p>` + priceCheckHtml(r, price, target)
+      : '<p class="tiny muted" style="margin:6px 0 0">Sin sello: formato no reconocido.</p>';
+  };
+  ['se-type','se-price','se-target'].forEach(id => {
+    $('#'+id).addEventListener('change', paintRating);
+    $('#'+id).addEventListener('input', paintRating);
+  });
+  paintRating();
   $('#se-save').addEventListener('click', () => {
     const type = $('#se-type').value, setName = $('#se-set').value;
     const label = $('#se-name').value.trim() || (type + ' · ' + setName);
@@ -1669,6 +1794,23 @@ function parseCardCode(text, knownCodes){
         number:num.padStart(3,'0'), total:m[3]?parseInt(ocrNum(m[3]),10):null, raw:m[0].trim()};
     }
   }
+  // Número pegado: la barra se lee como 7 o 1 («0597103» en foto real
+  // 27-12-2026, Ariados DLR 059/103) o desaparece («059103»).
+  const gluedCode = t.match(/\b([A-Z]{2,5})\s*(?:EN|ES)?\s*(\d{3})[17](\d{3})\b/);
+  if(gluedCode && !['EN','ES','HP','EX'].includes(ocrCode(gluedCode[1]))){
+    const rawCode = ocrCode(gluedCode[1]);
+    return {code:fixSetCode(rawCode, known), rawCode, codeExact:known.includes(rawCode),
+      codeCorrected:fixSetCode(rawCode, known) !== rawCode,
+      number:gluedCode[2], total:parseInt(gluedCode[3],10), raw:gluedCode[0].trim()};
+  }
+  for(const run of t.match(/\b\d{6,8}\b/g) || []){
+    // 0597103 / 05971031 (barra=7, dígito extra) / 059103 (sin barra)
+    const numS = run.slice(0,3), rest = run.slice(3);
+    const totalS = /^[17]/.test(rest) && rest.length >= 4 ? rest.slice(1,4) : rest.slice(0,3);
+    const total = parseInt(totalS,10), num = parseInt(numS,10);
+    if(total >= 40 && total <= 400 && num >= 1 && num <= total + 120)
+      return {code:null, number:numS, total, raw:run};
+  }
   // Solo número/total (para pre-rellenar el fallback manual)
   const only = t.match(new RegExp('\\b(' + NUM + ')\\s*/\\s*(' + NUM + ')\\b'));
   if(only && /\d/.test(only[1])) return {code:null, number:ocrNum(only[1]).padStart(3,'0'), total:parseInt(ocrNum(only[2]),10), raw:only[0].trim()};
@@ -1788,7 +1930,9 @@ function visibleFrameRect(videoEl){
 function cropCanvas(videoEl, fx, fy, fw, fh, rotate180){
   const vis = visibleFrameRect(videoEl);
   const sx = vis.x + vis.w*fx, sy = vis.y + vis.h*fy, sw = vis.w*fw, sh = vis.h*fh;
-  const targetH = 380;
+  // Sin reescalado agresivo: forzar 380px de alto borraba el texto
+  // (foto real 27-12: «Ariados» se lee a escala nativa y a 2x ya no).
+  const targetH = Math.round(Math.min(420, Math.max(170, sh*1.3)));
   const canvas = document.createElement('canvas');
   canvas.height = targetH;
   canvas.width = Math.max(200, Math.min(1800, Math.round(targetH*sw/sh)));
@@ -1818,7 +1962,10 @@ function preprocess(canvas, mode){
   const lo = pct(0.02), hi = Math.max(lo+1, pct(0.98));
   for(let p=0;p<total;p++) gray[p] = Math.max(0, Math.min(255, (gray[p]-lo)*255/(hi-lo)));
   let out = gray;
-  if(mode === 'otsu'){
+  if(mode === 'inv'){
+    // Nombre blanco sobre fondo de color: Tesseract quiere tinta oscura.
+    out = gray.map(g => 255-g);
+  } else if(mode === 'otsu'){
     const h2 = new Array(256).fill(0);
     for(let p=0;p<total;p++) h2[gray[p]]++;
     let sum=0; for(let v=0;v<256;v++) sum += v*h2[v];
@@ -1863,10 +2010,11 @@ async function ocrScan(videoEl, onProgress, opts = {}){
   const nameH = g.h*0.11;
   const attempts = [
     {name:'franja',            fx:g.x, fy:stripY,  fw:g.w,      fh:stripH,  rot:false, mode:'gray',     psm:'6'},
-    {name:'franja',            fx:g.x, fy:stripY,  fw:g.w,      fh:stripH,  rot:false, mode:'adaptive', psm:'11'},
     {name:'esquina',           fx:g.x, fy:cornerY, fw:g.w*0.52, fh:cornerH, rot:false, mode:'gray',     psm:'6'},
-    {name:'franja',            fx:g.x, fy:stripY,  fw:g.w,      fh:stripH,  rot:false, mode:'otsu',     psm:'6'},
+    {name:'franja',            fx:g.x, fy:stripY,  fw:g.w,      fh:stripH,  rot:false, mode:'adaptive', psm:'11'},
+    {name:'franja alta',       fx:g.x, fy:stripY-stripH*0.4, fw:g.w, fh:stripH, rot:false, mode:'gray', psm:'6'},
     {name:'esquina',           fx:g.x, fy:cornerY, fw:g.w*0.52, fh:cornerH, rot:false, mode:'adaptive', psm:'11'},
+    {name:'franja',            fx:g.x, fy:stripY,  fw:g.w,      fh:stripH,  rot:false, mode:'otsu',     psm:'6'},
     {name:'franja del revés',  fx:g.x, fy:g.y,     fw:g.w,      fh:stripH,  rot:true,  mode:'gray',     psm:'6'},
     {name:'esquina del revés', fx:g.x+g.w*0.48, fy:g.y, fw:g.w*0.52, fh:cornerH, rot:true, mode:'gray', psm:'6'},
     {name:'franja del revés',  fx:g.x, fy:g.y,     fw:g.w,      fh:stripH,  rot:true,  mode:'adaptive', psm:'11'},
@@ -1877,15 +2025,21 @@ async function ocrScan(videoEl, onProgress, opts = {}){
   const nameCache = {}; // rot -> texto OCR de la franja superior
   async function readName(rot){
     if(nameCache[rot] !== undefined) return nameCache[rot];
+    // Recorte estrecho sobre el nombre (sin FASE/PS): en foto real
+    // «Ariados» se lee limpio así y se pierde en la franja ancha.
     const variants = [
-      {mode:'otsu', psm:'6'}, {mode:'adaptive', psm:'11'}, {mode:'gray', psm:'6'},
+      {mode:'gray', psm:'6', tight:true}, {mode:'inv', psm:'6', tight:true},
+      {mode:'otsu', psm:'6', tight:true}, {mode:'gray', psm:'6', tight:false},
+      {mode:'adaptive', psm:'11', tight:false},
     ];
     const texts = [];
     for(const v of variants){
       if(opts.shouldStop && opts.shouldStop()) break;
       const fy = rot ? g.y + g.h - nameH : g.y;
-      const fx = rot ? g.x + g.w*0.22 : g.x;
-      const canvas = preprocess(cropCanvas(videoEl, fx, fy, g.w*0.78, nameH, rot), v.mode);
+      const fx = v.tight ? (rot ? g.x + g.w*0.30 : g.x + g.w*0.15)
+                         : (rot ? g.x + g.w*0.22 : g.x);
+      const fw = v.tight ? g.w*0.55 : g.w*0.78;
+      const canvas = preprocess(cropCanvas(videoEl, fx, fy, fw, nameH*0.92, rot), v.mode);
       try{ await worker.setParameters({tessedit_pageseg_mode:v.psm,
         tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-' "}); }catch(e){}
       const {data} = await worker.recognize(canvas);
@@ -1897,6 +2051,54 @@ async function ocrScan(videoEl, onProgress, opts = {}){
     nameCache[rot] = texts.join(' | ');
     if(nameCache[rot]) nameRead = nameCache[rot];
     return nameCache[rot];
+  }
+  /* Nombre primero: el nombre es el texto más grande de la carta y se
+     lee mejor que el código diminuto de abajo. Nombre + número suele
+     ser único en el catálogo (Ariados 059 → me06-059) aunque el código
+     de expansión no se lea. */
+  let nameBriefs = null;
+  async function loadNameBriefs(){
+    if(nameBriefs) return nameBriefs;
+    nameBriefs = [];
+    const text = await readName(false);
+    const toks = [...new Set(nameTokens(text).filter(w => w.length >= 4))]
+      .sort((a,b) => b.length - a.length).slice(0,2);
+    for(const tok of toks){
+      const list = await searchCards(tok).catch(()=>[]);
+      for(const b of list){
+        if(nameTokens(b.name).some(w => tokenSimilar(w, tok)) && !nameBriefs.some(x => x.id === b.id))
+          nameBriefs.push(b);
+      }
+      if(nameBriefs.length) break;
+    }
+    return nameBriefs;
+  }
+  async function evaluateByName(parsed){
+    if(!parsed || !parsed.number) return null;
+    const briefs = await loadNameBriefs();
+    if(!briefs.length) return null;
+    const num = parseInt(parsed.number,10);
+    let matches = briefs.filter(b => parseInt(b.localId,10) === num);
+    if(!matches.length) return null;
+    const scored = [];
+    for(const b of matches){
+      const card = await getCard(b.id).catch(()=>null);
+      if(!card) continue;
+      let totalExact = false, codeMatch = false;
+      if(parsed.total){
+        const set = await getSet(card.set.id).catch(()=>null);
+        totalExact = !!(set && set.cardCount && set.cardCount.official === parsed.total);
+        if(set && set.cardCount && set.cardCount.official && !totalExact) continue; // total contradice
+      }
+      if(parsed.code) codeMatch = map[parsed.code] === card.set.id;
+      scored.push({card, totalExact, codeMatch});
+    }
+    if(!scored.length) return null;
+    const strong = scored.filter(s => s.totalExact || s.codeMatch);
+    const pick = strong.length === 1 ? strong[0] : (scored.length === 1 ? scored[0] : null);
+    if(!pick) return null;
+    return {card:pick.card, parsed:{...parsed, code:parsed.code || '—'},
+      confidence:(pick.totalExact || pick.codeMatch) ? 'alta' : 'media', nameRead};
   }
   async function evaluate(parsed, rot){
     const codes = [parsed.code];
@@ -1923,6 +2125,8 @@ async function ocrScan(videoEl, onProgress, opts = {}){
     }
     return null;
   }
+  if(onProgress) onProgress('Leyendo el nombre…');
+  await loadNameBriefs().catch(()=>{});
   for(let i=0; i<Math.min(maxAttempts, attempts.length); i++){
     if(opts.shouldStop && opts.shouldStop()) break;
     const a = attempts[i];
@@ -1934,6 +2138,10 @@ async function ocrScan(videoEl, onProgress, opts = {}){
     const text = (data.text||'').toUpperCase().replace(/\s+/g,' ').trim();
     if(text) rawTexts.push(text);
     const parsed = parseCardCode(text, known);
+    if(parsed && parsed.number){
+      const byName = await evaluateByName(parsed).catch(()=>null);
+      if(byName) return {...byName, rawTexts, rejected};
+    }
     if(parsed && parsed.code){
       const hit = await evaluate(parsed, a.rot);
       if(hit) return {...hit, rawTexts, rejected};
@@ -2048,6 +2256,7 @@ async function viewScan(){
       clearTimeout(fx._t); fx._t = setTimeout(() => { fx.hidden = true; fx.classList.remove('run'); }, 850); }
     const label = kind==='new' ? 'Nueva para tu colección' : kind==='hit' ? 'Repetida valiosa: a cambios/venta' : 'Repetida bulk';
     $('#triage-slot').innerHTML = `<div class="triage-tag tag-${kind}">
+      <button class="tag-close" id="tag-close" aria-label="Quitar aviso">×</button>
       <span class="dymo ${kind==='new'?'green':kind==='hit'?'amber':'red'}">${label}</span>
       ${confidence === 'media' ? '<span class="dymo amber">confianza media · verifica</span>' : ''}
       <div class="row" style="margin-top:8px">${card.image?`<img src="${imgUrl(card)}" style="width:52px;border-radius:6px">`:''}
@@ -2055,6 +2264,10 @@ async function viewScan(){
       <span class="small">${p?`~${eur(p.trend ?? p.avg30)} · `:''}${esc(treat.label)}</span></span>
       <button class="btn ghost small" id="tag-detail">Detalle</button></div></div>`;
     $('#tag-detail').addEventListener('click', () => openCardDetail(card.id));
+    const slot = $('#triage-slot');
+    const dismiss = () => { if(slot) slot.innerHTML = ''; };
+    $('#tag-close').addEventListener('click', dismiss);
+    clearTimeout(slot._t); slot._t = setTimeout(dismiss, 7000); // no se queda infinito tapando la guía
     const stack = $('#session-stack');
     if(stack) stack.innerHTML = scanSession.items.map(i =>
       `<div>${i.image?`<img src="${i.image}/low.webp" alt="">`:''}<div class="tag-mini">${esc(i.name)}</div></div>`).join('');
@@ -2101,7 +2314,10 @@ async function viewScan(){
           $('#man-code').focus();
         }
       } else {
-        status.textContent = 'Buscando… pasa una carta por la guía.';
+        const raw = r.rawTexts.join(' | ').slice(0,70);
+        status.textContent = 'Buscando… pasa una carta por la guía.' +
+          (r.nameRead ? ' Nombre leído: «' + r.nameRead.slice(0,40) + '».' : '') +
+          (raw ? ' Abajo leí: «' + raw + '».' : '');
       }
     }catch(e){
       if(manual){ status.textContent = 'OCR no disponible: ' + e.message + '. Fallback manual abajo.'; $('#man-code').focus(); }
@@ -2490,6 +2706,7 @@ async function viewMore(){
     <div class="list">
       <button class="list-item" data-go="track"><span class="grow"><b>Seguimiento de valor</b><br><span class="muted small">Cartas y producto sellado, con historial y avisos</span></span>›</button>
       <button class="list-item" data-go="upcoming"><span class="grow"><b>Lo que viene</b><br><span class="muted small">Próximas expansiones y productos, con cuenta atrás</span></span>›</button>
+      <button class="list-item" data-go="ratings"><span class="grow"><b>Qué merece la pena</b><br><span class="muted small">Sello A–D por formato: display y bundle sí, latas no</span></span>›</button>
       <button class="list-item" data-go="kpis"><span class="grow"><b>Boletín y KPIs</b><br><span class="muted small">Valor, movimientos, trackers, lista de compra</span></span>›</button>
       <button class="list-item" data-go="trade"><span class="grow"><b>Mesa de intercambio</b><br><span class="muted small">Balanza de precios para ferias y amigos</span></span>›</button>
       <button class="list-item" data-go="loupe"><span class="grow"><b>Lupa de centrado</b><br><span class="muted small">Inspección honesta, techo teórico</span></span>›</button>
@@ -2673,7 +2890,7 @@ async function driveSync(dir){
 /* ---------- arranque ---------- */
 const VIEWS = {home:viewHome, explore:viewExplore, serie:viewSerie, set:viewSet, goals:viewGoals, goal:viewGoal,
   binders:viewBinders, binder:viewBinder, tray:viewTray, scan:viewScan, loupe:viewLoupe,
-  budget:viewBudget, trade:viewTrade, kpis:viewKpis, more:viewMore, track:viewTrack, upcoming:viewUpcoming};
+  budget:viewBudget, trade:viewTrade, kpis:viewKpis, more:viewMore, track:viewTrack, upcoming:viewUpcoming, ratings:viewRatings};
 renderSyncPill();
 go('home');
 if('serviceWorker' in navigator && location.protocol.startsWith('http')){

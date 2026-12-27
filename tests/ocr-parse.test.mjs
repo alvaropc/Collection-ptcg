@@ -28,6 +28,11 @@ for(const [input, want] of cases){
   else { assert.equal(got?.code, want.code, input); assert.equal(got?.number, want.number, input); }
   ok++;
 }
+// Foto real 27-12-2026 (Ariados DLR ES 059/103): la barra se lee como 7
+assert.equal(parseCardCode('SERIE 0597103').number, '059');
+assert.equal(parseCardCode('SERIE 0597103').total, 103);
+assert.equal(parseCardCode('059103').number, '059');
+assert.equal(parseCardCode('DLR ES 0597103').code, 'DLR');
 const dr = parseCardCode('DR 026/103');
 assert.equal(dr.number,'026'); assert.equal(dr.total,103); // DR se desambigua por total: DLR=/103, DRI=/182
 console.log(`ocr-parse: ${ok}/${cases.length} OK + total`);
