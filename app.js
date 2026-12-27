@@ -540,6 +540,8 @@ function weeklySnapshotIfDue(){
 }
 function alertsOnOpen(){
   const notes = [];
+  S.goals = S.goals || []; S.locations = S.locations || []; S.copies = S.copies || [];
+  S.pokedexSlots = S.pokedexSlots || {}; S.trackers = S.trackers || [];
   for(const t of S.trackers){
     const p = trackerPrice(t);
     if(p == null) continue;
@@ -790,6 +792,8 @@ function trackerSnapshot(t, price, manual=false){
   if(t.startPrice == null) t.startPrice = price;
 }
 async function refreshTrackers(force=false){
+  S.goals = S.goals || []; S.locations = S.locations || []; S.copies = S.copies || [];
+  S.pokedexSlots = S.pokedexSlots || {}; S.trackers = S.trackers || [];
   for(const t of S.trackers){
     if(t.kind !== 'card' || !t.cardId) continue;
     try{ await getCard(t.cardId, force); }catch(e){}
@@ -1338,7 +1342,7 @@ async function goalCards(g){
     const range = g.type==='generation' ? GENS[g.params.gen-1] : [1,1025];
     for(let dex = range[0]; dex <= range[1]; dex++){
       if(g.type==='legendary' && !LEGENDARY.has(dex)) continue;
-      const slot = S.pokedexSlots[dex];
+      const slot = (S.pokedexSlots || {})[dex];
       const ownedIds = ownedCardIds().filter(id => {
         const c = cache['/cards/'+id]; return c && dexOfCard(c.d) === dex;
       });
@@ -1410,7 +1414,9 @@ async function viewGoals(){
         <span class="bar" style="display:block;margin-top:6px"><i style="width:${p.total?Math.round(p.have/p.total*100):0}%"></i></span>
         <span class="small muted">${p.have}/${p.total}${p.missingCost?` · completar ≈ ${eur(p.missingCost)} (con precios cargados)`:''}</span></span></button>`);
     }
-    $('#goal-list').innerHTML = rows.join('');
+    const listEl = $('#goal-list');
+    if(!listEl) return; // navego fuera mientras calculaba
+    listEl.innerHTML = rows.join('');
     $$('[data-goal]', view).forEach(b => b.addEventListener('click', () => go('goal', {goalId:b.dataset.goal})));
   }
   $$('[data-new]', view).forEach(b => b.addEventListener('click', () => newGoalSheet(b.dataset.new)));
@@ -1528,6 +1534,14 @@ async function viewGoal({goalId}){
     <h1>${esc(g.title)}</h1>
     <div class="bar"><i style="width:${p.total?Math.round(p.have/p.total*100):0}%"></i></div>
     <p class="small muted">${p.have}/${p.total} huecos${p.missingCost?` · completar ≈ ${eur(p.missingCost)} con los precios ya cargados (${p.missingPriced} huecos con precio)`:''}</p>
+    <div class="obj" style="margin:10px 0">
+      <label style="margin-top:0">Binder vinculado</label>
+      <select id="goal-binder">
+        <option value="">Sin vincular</option>
+        ${S.locations.filter(l=>l.kind!=='caja').map(l=>`<option value="${esc(l.id)}" ${g.binderId===l.id?'selected':''}>${esc(l.name)}</option>`).join('')}
+      </select>
+      <p class="tiny muted">Las cartas de este objetivo que escanees se archivarán en ese binder.</p>
+    </div>
     <div class="row wrap">
       <button class="btn ghost small" id="load-prices">Cargar precios de lo que falta</button>
       <button class="btn ghost small" id="add-manual">Añadir carta a mano</button>
@@ -1537,6 +1551,10 @@ async function viewGoal({goalId}){
     ${g.type==='deck' ? deckSummary(g, p) : ''}
     ${body}${FOOTER}`;
   $('[data-back]').addEventListener('click', () => go('goals'));
+  $('#goal-binder').addEventListener('change', e => {
+    g.binderId = e.target.value || null; save();
+    toast(g.binderId ? 'Objetivo vinculado al binder' : 'Vínculo quitado');
+  });
   bindCardTiles(view);
   $$('[data-dexslot]', view).forEach(b => b.addEventListener('click', () => dexSlotSheet(Number(b.dataset.dexslot))));
   $('#del-goal').addEventListener('click', () => {
@@ -2364,7 +2382,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
-    <span class="dymo green">Mesa de luz · v21</span><h1>Modo apertura</h1>
+    <span class="dymo green">Mesa de luz · v22</span><h1>Modo apertura</h1>
     <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, balanceo suave.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
@@ -2472,7 +2490,9 @@ async function viewScan(){
     const defVariant = card.variants && card.variants.holo && !card.variants.normal ? 'holo'
       : card.variants && card.variants.reverse && !card.variants.normal && !card.variants.holo ? 'reverse' : 'normal';
     if(mode === 'apertura' || mode === 'codigo'){
-      capturedCopy = addCopy(card.id, {treatment:treat.code, source:'escaner', variant:defVariant});
+      const linkedGoal = S.goals.find(g => g.binderId && goalContainsCard(g, card));
+      capturedCopy = addCopy(card.id, {treatment:treat.code, source:'escaner', variant:defVariant,
+        locationId: linkedGoal ? linkedGoal.binderId : null});
       scanSession.items.push({cardId:card.id, name:card.name, image:card.image, wasOwned, price, inGoal});
       scanSession.label = $('#op-label').value; scanSession.cost = Number($('#op-cost').value)||0;
     }
