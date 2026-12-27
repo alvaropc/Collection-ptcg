@@ -2243,7 +2243,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
-    <span class="dymo green">Mesa de luz · v13</span><h1>Modo apertura</h1>
+    <span class="dymo green">Mesa de luz · v14</span><h1>Modo apertura</h1>
     <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, balanceo suave.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
@@ -2265,6 +2265,7 @@ async function viewScan(){
     <div class="row wrap" style="margin-top:12px">
       <button class="btn grow" id="scan-shot">Escanear ahora</button>
       <button class="btn ghost" id="scan-auto">Pausar auto</button>
+      <button class="btn ghost" id="scan-torch" aria-pressed="false">Linterna</button>
       <button class="btn ghost" id="scan-byok">IA con mi clave</button>
     </div>
     <p class="tiny muted" id="scan-status">Escaneo continuo: pasa cartas por la guía, la bola se balancea mientras busca. Carta recta, código de abajo en la franja amarilla y sin brillo.</p>
@@ -2455,6 +2456,21 @@ async function viewScan(){
     attempt(true, loopGen);
   });
   $('#scan-auto').addEventListener('click', () => { if(loopOn && !paused) stopLoop(); else resumeScanner(); });
+  let torchOn = false;
+  $('#scan-torch').addEventListener('click', async () => {
+    const track = camStream && camStream.getVideoTracks()[0];
+    const btn = $('#scan-torch');
+    if(!track){ toast('Primero enciende la cámara'); return; }
+    const caps = track.getCapabilities ? track.getCapabilities() : {};
+    if(!caps.torch){ toast('Este móvil no deja encender la linterna desde el navegador'); return; }
+    try{
+      torchOn = !torchOn;
+      await track.applyConstraints({advanced:[{torch:torchOn}]});
+      btn.textContent = torchOn ? 'Linterna encendida' : 'Linterna';
+      btn.setAttribute('aria-pressed', String(torchOn));
+      if(torchOn) toast('Linterna encendida: si la funda refleja, inclina un poco la carta');
+    }catch(e){ torchOn = false; toast('La linterna no respondió: ' + e.message); }
+  });
   await resumeScanner();
   $('#scan-byok').addEventListener('click', async () => {
     const status = $('#scan-status');
