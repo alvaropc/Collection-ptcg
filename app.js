@@ -177,9 +177,9 @@ function setCopyVariant(copy, variant){
   copy.variant = variant; save(); return copy;
 }
 
-/* Objetivo Pokedex redefinido por Alvaro (28-12-2026): un hueco solo
-   cuenta con carta holo/reverse o rareza superior. Comun/poco comun
-   sin brillo no entra en el binder. */
+/* Objetivo Pokedex (Alvaro, 28-12-2026): de momento entra todo, y con
+   los años se sustituye por holo/reverse o rareza superior. La brillante
+   manda como titular; la comun sin brillo queda marcada para sustituir. */
 function qualifiesForPokedex(card, variant){
   if(variant === 'holo' || variant === 'reverse') return true;
   const r = norm(card && card.rarity);
@@ -192,11 +192,33 @@ function pokedexOwnedByDex(){
     if(c.qty <= 0) continue;
     const cached = cache['/cards/'+c.cardId];
     if(!cached) continue;
-    if(!qualifiesForPokedex(cached.d, c.variant)) continue;
     const d = dexOfCard(cached.d);
-    if(d && !(byDex[d]||[]).includes(c.cardId)) (byDex[d] = byDex[d] || []).push(c.cardId);
+    if(!d) continue;
+    const list = byDex[d] = byDex[d] || [];
+    if(!list.includes(c.cardId)){
+      if(qualifiesForPokedex(cached.d, c.variant)) list.unshift(c.cardId);
+      else list.push(c.cardId);
+    }
   }
   return byDex;
+}
+function cardRank(card, variant){
+  const r = norm(card && card.rarity);
+  let score = 0;
+  if(/hiper|secreta/.test(r)) score = 70;
+  else if(/ultra|ilustracion especial/.test(r)) score = 60;
+  else if(/ilustracion/.test(r)) score = 50;
+  else if(/mega|rara holo|rara/.test(r)) score = 40;
+  else if(/poco comun/.test(r)) score = 20;
+  else if(/comun/.test(r)) score = 10;
+  if(variant === 'holo') score += 15;
+  if(variant === 'reverse') score += 12;
+  return score;
+}
+function slotIsShiny(cardId){
+  const cached = cache['/cards/'+cardId];
+  if(!cached) return false;
+  return S.copies.some(c => c.cardId === cardId && c.qty > 0 && qualifiesForPokedex(cached.d, c.variant));
 }
 
 /* ---------- tratamiento (cascada de la especificación) ---------- */
@@ -1428,7 +1450,7 @@ async function viewGoals(){
     <div class="list" id="goal-list">${S.goals.length ? '<p class="muted">Calculando progreso…</p>' : '<div class="empty-note">Sin objetivos. Crea el primero abajo.</div>'}</div>
     <h2>Nuevo objetivo</h2>
     <div class="grid2">
-      <button class="obj" data-new="pokedex"><span class="dymo amber">Pokédex</span><p class="small muted">Una carta de cada Pokémon, solo holo/reverse o rareza superior. Común sin brillo no cuenta.</p></button>
+      <button class="obj" data-new="pokedex"><span class="dymo amber">Pokédex</span><p class="small muted">Una carta de cada Pokémon. Entra todo; con los años, a sustituir por holo/reverse.</p></button>
       <button class="obj" data-new="legendary"><span class="dymo">Legendarios</span><p class="small muted">Legendarios y singulares.</p></button>
       <button class="obj" data-new="species"><span class="dymo">Un Pokémon</span><p class="small muted">Todas las cartas de quien elijas.</p></button>
       <button class="obj" data-new="set"><span class="dymo">Expansión</span><p class="small muted">Standard, parallel o master set.</p></button>
@@ -1638,7 +1660,7 @@ async function dexSlotSheet(dex){
     <button class="btn ghost small" id="sc">Cerrar</button></div>
     <p class="small muted">${slot.cardId ? 'Titular actual: ' + esc(slot.cardId)
       : owned.length ? 'Hueco vacío, pero tienes carta de esta especie: elige cuál lo ocupa.'
-      : 'Te falta esta especie en holo/reverse o rareza superior. Una común sin brillo no ocupa hueco; cuando consigas una que brille y la escanees, entrará sola.'}</p>
+      : 'Te falta esta especie. Cuando la consigas y la escanees, entrará sola; si es común sin brillo, quedará marcada para sustituir por una brillante.'}</p>
     ${slot.history && slot.history.length ? `<h3>Historial del hueco</h3><div class="list">${slot.history.map(h=>`<div class="list-item"><span class="grow small">${esc(h.cardId)}<br><span class="muted">${esc(h.from||'')} → ${esc(h.to||'hoy')}</span></span></div>`).join('')}</div>`:''}
     ${owned.length ? `<h3>Tus cartas de ${esc(SPECIES[dex-1])}</h3><div class="cardgrid" id="dex-owned"></div>` : ''}
     <button class="btn ghost" id="dex-wish" style="width:100%;margin-top:12px">Ver candidatas y precios</button>`);
@@ -1770,6 +1792,7 @@ async function viewBinder({locId, page=1}){
         return sl.ownedCardId
           ? `<button class="pocket" data-pocket="${esc(sl.ownedCardId)}" aria-label="${esc(sl.label)}">
               ${card && hasImg(card)?`<img src="${imgUrl(card)}" alt="${esc(card.name)}">`:`<span class="slot-label dymo">${esc(sl.label)}</span>`}
+              ${slotIsShiny(sl.ownedCardId)?'':'<span class="slot-label dymo amber">sustituir</span>'}
             </button>`
           : `<button class="pocket empty" ${sl.dex?`data-dexslot="${sl.dex}"`:''} aria-label="Falta ${esc(sl.label)}">
               <span class="empty-tag">${esc(sl.label)}</span></button>`;
@@ -2490,7 +2513,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
-    <span class="dymo green">Mesa de luz · v27</span><h1>Modo apertura</h1>
+    <span class="dymo green">Mesa de luz · v29</span><h1>Modo apertura</h1>
     <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, balanceo suave.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
@@ -2597,10 +2620,24 @@ async function viewScan(){
     let capturedCopy = null;
     const defVariant = card.variants && card.variants.holo && !card.variants.normal ? 'holo'
       : card.variants && card.variants.reverse && !card.variants.normal && !card.variants.holo ? 'reverse' : 'normal';
+    let upgradeNote = '';
     if(mode === 'apertura' || mode === 'codigo'){
-      const linkedGoal = S.goals.find(g => g.binderId && goalContainsCard(g, card)
-        && (g.type !== 'pokedex' && g.type !== 'generation' && g.type !== 'legendary'
-            || qualifiesForPokedex(card, defVariant)));
+      // Mejora de hueco: si ya tenias esta especie y esta carta es mejor
+      // (brillo o rareza superior), avisar de que va al binder sustituyendo.
+      const dex = dexOfCard(card);
+      if(dex){
+        const existing = S.copies.filter(c => c.qty > 0 && c.cardId !== card.id
+          && cache['/cards/'+c.cardId] && dexOfCard(cache['/cards/'+c.cardId].d) === dex);
+        const page = Math.floor((dex-1)/9)+1, pocket = (dex-1)%9+1;
+        if(existing.length){
+          const best = Math.max(...existing.map(c => cardRank(cache['/cards/'+c.cardId].d, c.variant)));
+          if(cardRank(card, defVariant) > best)
+            upgradeNote = 'MEJORA del hueco #' + dex + ' ' + SPECIES[dex-1] + ': esta va al binder, página ' + page + ' bolsillo ' + pocket + ', sustituyendo a la que hay.';
+        } else if(!wasOwned) {
+          upgradeNote = 'Hueco #' + dex + ' ' + SPECIES[dex-1] + ' nuevo: al binder, página ' + page + ' bolsillo ' + pocket + '.';
+        }
+      }
+      const linkedGoal = S.goals.find(g => g.binderId && goalContainsCard(g, card));
       let goalPage = null, goalSlot = null;
       if(linkedGoal){
         try{
@@ -2626,7 +2663,8 @@ async function viewScan(){
       ${confidence === 'media' ? '<span class="dymo amber">confianza media · verifica</span>' : ''}
       <div class="row" style="margin-top:8px">${card.image?`<img src="${imgUrl(card)}" style="width:52px;border-radius:6px">`:''}
       <span class="grow"><b>${esc(card.name)}</b> <span class="muted small">${esc(card.set.name)} ${esc(card.localId)}</span><br>
-      <span class="small">${p?`~${eur(p.trend ?? p.avg30)} · `:''}${esc(treat.label)}</span></span>
+      <span class="small">${p?`~${eur(p.trend ?? p.avg30)} · `:''}${esc(treat.label)}</span>
+      ${upgradeNote?`<br><span class="dymo amber">${esc(upgradeNote)}</span>`:''}</span>
       <button class="btn ghost small" id="tag-detail">Detalle</button></div>
       ${capturedCopy ? `<div class="variant-chips" role="group" aria-label="Variante de tu copia">
         ${[['normal','Normal'],['holo','Holo'],['reverse','Reverse']].map(([v,l]) =>
