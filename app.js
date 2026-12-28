@@ -1566,9 +1566,20 @@ async function viewGoal({goalId}){
     ${g.type==='deck' ? deckSummary(g, p) : ''}
     ${body}${FOOTER}`;
   $('[data-back]').addEventListener('click', () => go('goals'));
-  $('#goal-binder').addEventListener('change', e => {
-    g.binderId = e.target.value || null; save();
-    toast(g.binderId ? 'Objetivo vinculado al binder' : 'Vínculo quitado');
+  $('#goal-binder').addEventListener('change', async e => {
+    g.binderId = e.target.value || null;
+    let moved = 0;
+    if(g.binderId){
+      const gp = await goalCards(g).catch(()=>null);
+      if(gp) gp.slots.forEach((sl, idx) => {
+        if(!sl.ownedCardId) return;
+        for(const c of S.copies.filter(c => c.cardId === sl.ownedCardId && !c.locationId)){
+          c.locationId = g.binderId; c.page = Math.floor(idx/9)+1; c.slot = idx%9+1; moved++;
+        }
+      });
+    }
+    save();
+    toast(g.binderId ? 'Objetivo vinculado' + (moved ? ' · ' + moved + ' copias archivadas en el binder' : '') : 'Vínculo quitado');
   });
   bindCardTiles(view);
   $$('[data-dexslot]', view).forEach(b => b.addEventListener('click', () => dexSlotSheet(Number(b.dataset.dexslot))));
@@ -1704,12 +1715,23 @@ async function viewBinder({locId, page=1}){
   const loc = S.locations.find(l => l.id === locId);
   if(!loc){ go('binders'); return; }
   const copies = S.copies.filter(c => c.locationId === locId);
-  for(const c of copies){ if(!cache['/cards/'+c.cardId]){ try{ await getCard(c.cardId); }catch(e){} } }
+  for(const c of S.copies){ if(!cache['/cards/'+c.cardId]){ try{ await getCard(c.cardId); }catch(e){} } }
   const isBinder = loc.kind !== 'caja';
   const linkedGoal = S.goals.find(g => g.binderId === locId);
   let goalSlots = null, goalHave = 0;
   if(isBinder && linkedGoal){
-    try{ const gp = await goalCards(linkedGoal); goalSlots = gp.slots; goalHave = gp.have; }catch(e){}
+    try{
+      const gp = await goalCards(linkedGoal); goalSlots = gp.slots; goalHave = gp.have;
+      // Copias del objetivo aun sin archivar: a su bolsillo.
+      let moved = 0;
+      gp.slots.forEach((sl, idx) => {
+        if(!sl.ownedCardId) return;
+        for(const c of S.copies.filter(c => c.cardId === sl.ownedCardId && !c.locationId)){
+          c.locationId = locId; c.page = Math.floor(idx/9)+1; c.slot = idx%9+1; moved++;
+        }
+      });
+      if(moved) save();
+    }catch(e){}
   }
   const maxPage = goalSlots ? Math.max(1, Math.ceil(goalSlots.length/9))
     : Math.max(1, ...copies.map(c => c.page||1));
@@ -1786,7 +1808,7 @@ async function viewBinder({locId, page=1}){
       : '<div class="empty-note">Caja vacía.</div>';
   }
   view.innerHTML = `<button class="btn ghost small" data-back>← Binders y cajas</button>
-    <h1>${esc(loc.name)}</h1><p class="muted small">${esc(loc.kind)} · ${copies.reduce((a,c)=>a+c.qty,0)} cartas</p>
+    <h1>${esc(loc.name)}</h1><p class="muted small">${esc(loc.kind)} · ${goalSlots ? goalHave + ' de ' + goalSlots.length + ' huecos con carta' : copies.reduce((a,c)=>a+c.qty,0) + ' cartas'}</p>
     ${body}
     <div class="row wrap" style="margin-top:16px">
       <button class="btn ghost small" id="mudanza">Modo mudanza</button>
@@ -2453,7 +2475,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
-    <span class="dymo green">Mesa de luz · v25</span><h1>Modo apertura</h1>
+    <span class="dymo green">Mesa de luz · v26</span><h1>Modo apertura</h1>
     <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, balanceo suave.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
