@@ -1951,7 +1951,7 @@ async function viewTray(){
 }
 
 /* ---------- ESCÁNER: mesa de luz ---------- */
-let camStream = null, ocrWorker = null, scanSession = null, camGen = 0;
+let camStream = null, ocrWorker = null, ocrWorker2 = null, scanSession = null, camGen = 0;
 /* Control de pausa del escáner activo: viewScan registra su pause();
    navegar a otra pantalla, abrir una hoja o ocultar la pestaña lo
    pausa de verdad (tracks, bucle continuo y sonidos en curso). */
@@ -1973,7 +1973,7 @@ async function startCamera(videoEl){
   stopCamera();
   const gen = camGen;
   const stream = await navigator.mediaDevices.getUserMedia({
-    video:{facingMode:{ideal:'environment'}, width:{ideal:1920}, height:{ideal:1440}}, audio:false});
+    video:{facingMode:{ideal:'environment'}, width:{ideal:1280}, height:{ideal:960}, frameRate:{ideal:30}}, audio:false});
   if(gen !== camGen){ // pausado/navegado mientras arrancaba: no dejarla viva
     stream.getTracks().forEach(t => t.stop());
     throw new Error('cámara pausada');
@@ -1983,8 +1983,9 @@ async function startCamera(videoEl){
   await videoEl.play();
   return camStream;
 }
-async function getOcr(){
-  if(ocrWorker) return ocrWorker;
+async function getOcr(second){
+  if(second && ocrWorker2) return ocrWorker2;
+  if(!second && ocrWorker) return ocrWorker;
   // jsdelivr devolvía 403 (27-12-2026): sin script no había OCR y el
   // auto fallaba en silencio. Todo el OCR va por unpkg, con reintento.
   if(!window.Tesseract){
@@ -1996,15 +1997,17 @@ async function getOcr(){
     });
   }
   try{
-    ocrWorker = await Tesseract.createWorker('eng', 1, {
+    const w = await Tesseract.createWorker('eng', 1, {
       workerPath: 'https://unpkg.com/tesseract.js@5.1.1/dist/worker.min.js',
       corePath: 'https://unpkg.com/tesseract.js-core@5.1.0',
       langPath: 'https://unpkg.com/@tesseract.js-data/eng@1.0.0/4.0.0_best_int',
       gzip: true,
     });
-  }catch(e){ ocrWorker = null; throw new Error('OCR no arrancó: ' + e.message); }
-  await ocrWorker.setParameters({tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/- '});
-  return ocrWorker;
+    if(second) ocrWorker2 = w; else ocrWorker = w;
+  }catch(e){ throw new Error('OCR no arrancó: ' + e.message); }
+  const w2 = second ? ocrWorker2 : ocrWorker;
+  await w2.setParameters({tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/- '});
+  return w2;
 }
 /* OCR-PURE-START — funciones puras, testeables en Node (tests/ocr-parse.test.mjs) */
 const KNOWN_SET_CODES = ['DLR','MEG','PFL','ASC','POR','MEP','SVP','SVI','PAL','OBF','MEW','PAR','PAF','TEF','TWM','SFA','SCR','SSP','PRE','JTG','DRI','BLK','WHT'];
@@ -2193,7 +2196,7 @@ function cropCanvas(videoEl, fx, fy, fw, fh, rotate180){
   const sx = vis.x + vis.w*fx, sy = vis.y + vis.h*fy, sw = vis.w*fw, sh = vis.h*fh;
   // Sin reescalado agresivo: forzar 380px de alto borraba el texto
   // (foto real 27-12: «Ariados» se lee a escala nativa y a 2x ya no).
-  const targetH = Math.round(Math.min(420, Math.max(170, sh*1.3)));
+  const targetH = Math.round(Math.min(300, Math.max(150, sh*1.1)));
   const canvas = document.createElement('canvas');
   canvas.height = targetH;
   canvas.width = Math.max(200, Math.min(1800, Math.round(targetH*sw/sh)));
@@ -2293,7 +2296,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
   const rawTexts = [], rejected = [];
   let bestParsed = null, nameRead = '', bestCandidates = null;
   const nameCache = {}; // rot -> texto OCR de la franja superior
-  async function readName(rot){
+  async function readName(rot){ const worker = await getOcr(true).catch(()=>null) || await getOcr();
     if(nameCache[rot] !== undefined) return nameCache[rot];
     // Recorte estrecho sobre el nombre (sin FASE/PS): en foto real
     // «Ariados» se lee limpio así y se pierde en la franja ancha.
@@ -2475,8 +2478,8 @@ async function ocrScan(videoEl, onProgress, opts = {}){
     return null;
   }
   if(!opts.codeOnly){
-    if(onProgress) onProgress('Leyendo el nombre…');
-    await loadNameBriefs().catch(()=>{});
+    if(onProgress) onProgress('Leyendo…');
+    loadNameBriefs().catch(()=>{}); // en paralelo (worker 2), no bloquea
   }
   if(!opts.codeOnly && !(opts.shouldStop && opts.shouldStop())){
     if(onProgress) onProgress('Leyendo los ataques…');
@@ -2513,7 +2516,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
-    <span class="dymo green">Mesa de luz · v30</span><h1>Modo apertura</h1>
+    <span class="dymo green">Mesa de luz · v31</span><h1>Modo apertura</h1>
     <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, balanceo suave.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
@@ -2699,7 +2702,7 @@ async function viewScan(){
     try{
       const r = await ocrScan(video,
         msg => { if(manual) status.textContent = msg; },
-        {maxAttempts: manual ? 99 : (mode==='codigo' ? 8 : 5), codeOnly: mode==='codigo', shouldStop: () => !alive(gen)});
+        {maxAttempts: manual ? 99 : (mode==='codigo' ? 8 : 3), codeOnly: mode==='codigo', shouldStop: () => !alive(gen)});
       if(!alive(gen)) return;
       if(r.card){
         const now = Date.now();
@@ -2771,7 +2774,7 @@ async function viewScan(){
       await attempt(false, gen);
       if(!alive(gen) || !loopOn || paused) break;
       // deja sonar la captura/medalla entera antes de volver a balancear
-      const wait = Math.min(8000, Math.max(450, soundUntil - Date.now()));
+      const wait = 60;
       await new Promise(r => setTimeout(r, wait));
     }
     stopWobble();
