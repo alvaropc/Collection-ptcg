@@ -1689,9 +1689,47 @@ async function viewBinder({locId, page=1}){
   const copies = S.copies.filter(c => c.locationId === locId);
   for(const c of copies){ if(!cache['/cards/'+c.cardId]){ try{ await getCard(c.cardId); }catch(e){} } }
   const isBinder = loc.kind !== 'caja';
-  const maxPage = Math.max(1, ...copies.map(c => c.page||1));
+  const linkedGoal = S.goals.find(g => g.binderId === locId);
+  let goalSlots = null, goalHave = 0;
+  if(isBinder && linkedGoal){
+    try{ const gp = await goalCards(linkedGoal); goalSlots = gp.slots; goalHave = gp.have; }catch(e){}
+  }
+  const maxPage = goalSlots ? Math.max(1, Math.ceil(goalSlots.length/9))
+    : Math.max(1, ...copies.map(c => c.page||1));
   let body = '';
-  if(isBinder){
+  if(isBinder && goalSlots){
+    const pageSlots = goalSlots.slice((page-1)*9, page*9);
+    body = `<p class="small muted">Objetivo vinculado: <b>${esc(linkedGoal.title)}</b> · ${goalHave}/${goalSlots.length} huecos con carta.
+      Cada bolsillo es su hueco físico: la carta que tienes se ve, la que falta se ve vacía con su nombre.</p>
+    <div class="binder-open" id="binder-open">
+      <div class="binder-cover" id="binder-cover" style="background:linear-gradient(150deg,${esc(loc.color||'#31435c')},#141a22)">
+        <span class="cover-label dymo">${esc(loc.name)}</span>
+        <span class="cover-sub">${esc(linkedGoal.title)} · ${goalHave}/${goalSlots.length}</span>
+      </div>
+      <div class="binder-page" id="binder-page">
+        <div class="rings" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="pockets">
+      ${[0,1,2,3,4,5,6,7,8].map(i => {
+        const sl = pageSlots[i];
+        if(!sl) return `<span class="pocket empty"><span class="empty-tag">—</span></span>`;
+        const card = sl.ownedCardId && cache['/cards/'+sl.ownedCardId] ? cache['/cards/'+sl.ownedCardId].d : null;
+        return sl.ownedCardId
+          ? `<button class="pocket" data-pocket="${esc(sl.ownedCardId)}" aria-label="${esc(sl.label)}">
+              ${card && hasImg(card)?`<img src="${imgUrl(card)}" alt="${esc(card.name)}">`:`<span class="slot-label dymo">${esc(sl.label)}</span>`}
+            </button>`
+          : `<button class="pocket empty" ${sl.dex?`data-dexslot="${sl.dex}"`:''} aria-label="Falta ${esc(sl.label)}">
+              <span class="empty-tag">${esc(sl.label)}</span></button>`;
+      }).join('')}
+        </div>
+      </div>
+    </div>
+    <p class="tiny muted" style="text-align:center;margin:8px 0 0">Desliza para pasar página · toca un hueco vacío para elegir qué carta va ahí</p>
+    <div class="row" style="justify-content:space-between;margin-top:12px">
+      <button class="btn ghost small" id="pg-prev" ${page<=1?'disabled':''}>← Página</button>
+      <span class="dymo">Página ${page} / ${maxPage}</span>
+      <button class="btn ghost small" id="pg-next" ${page>=maxPage?'disabled':''}>Página →</button>
+    </div>`;
+  } else if(isBinder){
     const slots = {};
     copies.filter(c => (c.page||1) === page).forEach(c => { if(c.slot>=1 && c.slot<=9) slots[c.slot] = c; });
     const unslotted = copies.filter(c => !c.slot);
@@ -1775,6 +1813,7 @@ async function viewBinder({locId, page=1}){
     b.classList.add('pulled');
     setTimeout(() => openCardDetail(b.dataset.pocket), 210);
   }));
+  $$('[data-dexslot]', view).forEach(b => b.addEventListener('click', () => dexSlotSheet(Number(b.dataset.dexslot))));
   $$('[data-empty]', view).forEach(b => b.addEventListener('click', () => {
     pickCardSheet(async card => {
       addCopy(card.id, {locationId:locId, page, slot:Number(b.dataset.empty), treatment:'binder-sleeve'});
@@ -2397,7 +2436,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
-    <span class="dymo green">Mesa de luz · v23</span><h1>Modo apertura</h1>
+    <span class="dymo green">Mesa de luz · v24</span><h1>Modo apertura</h1>
     <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, balanceo suave.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
@@ -2506,8 +2545,16 @@ async function viewScan(){
       : card.variants && card.variants.reverse && !card.variants.normal && !card.variants.holo ? 'reverse' : 'normal';
     if(mode === 'apertura' || mode === 'codigo'){
       const linkedGoal = S.goals.find(g => g.binderId && goalContainsCard(g, card));
+      let goalPage = null, goalSlot = null;
+      if(linkedGoal){
+        try{
+          const gp = await goalCards(linkedGoal);
+          const idx = gp.slots.findIndex(sl => sl.cardIds.includes(card.id) || sl.ownedCardId === card.id);
+          if(idx >= 0){ goalPage = Math.floor(idx/9)+1; goalSlot = idx%9+1; }
+        }catch(e){}
+      }
       capturedCopy = addCopy(card.id, {treatment:treat.code, source:'escaner', variant:defVariant,
-        locationId: linkedGoal ? linkedGoal.binderId : null});
+        locationId: linkedGoal ? linkedGoal.binderId : null, page:goalPage, slot:goalSlot});
       scanSession.items.push({cardId:card.id, name:card.name, image:card.image, wasOwned, price, inGoal});
       scanSession.label = $('#op-label').value; scanSession.cost = Number($('#op-cost').value)||0;
     }
