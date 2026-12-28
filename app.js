@@ -1604,21 +1604,38 @@ function deckSummary(g, p){
   return `<h2>Lista del deck</h2><div class="list">${rows || '<p class="muted small">Deck vacío: añade cartas.</p>'}</div>`;
 }
 async function dexSlotSheet(dex){
-  const slot = S.pokedexSlots[dex] || {cardId:null, history:[]};
+  const slot = (S.pokedexSlots || {})[dex] || {cardId:null, history:[]};
+  const owned = ownedCardIds().filter(id => {
+    const c = cache['/cards/'+id]; return c && dexOfCard(c.d) === dex;
+  });
   openSheet(`<div class="sheet-head"><span class="dymo">Hueco #${dex} · ${esc(SPECIES[dex-1])}</span>
     <button class="btn ghost small" id="sc">Cerrar</button></div>
-    <p class="small muted">${slot.cardId ? 'Titular actual: ' + esc(slot.cardId) : 'Hueco vacío.'}</p>
+    <p class="small muted">${slot.cardId ? 'Titular actual: ' + esc(slot.cardId)
+      : owned.length ? 'Hueco vacío, pero tienes carta de esta especie: elige cuál lo ocupa.'
+      : 'Te falta esta especie. Un hueco solo se ocupa con una carta que tienes; cuando la consigas y la escanees, entrará sola.'}</p>
     ${slot.history && slot.history.length ? `<h3>Historial del hueco</h3><div class="list">${slot.history.map(h=>`<div class="list-item"><span class="grow small">${esc(h.cardId)}<br><span class="muted">${esc(h.from||'')} → ${esc(h.to||'hoy')}</span></span></div>`).join('')}</div>`:''}
-    <button class="btn" id="dex-pick" style="width:100%;margin-top:12px">${slot.cardId?'Mejorar / sustituir titular':'Elegir carta para este hueco'}</button>
-    <p class="tiny muted">Al sustituir, la carta desplazada no desaparece: queda en el historial y tú decides si pasa detrás en el mismo bolsillo o a otra caja desde su detalle.</p>`);
+    ${owned.length ? `<h3>Tus cartas de ${esc(SPECIES[dex-1])}</h3><div class="cardgrid" id="dex-owned"></div>` : ''}
+    <button class="btn ghost" id="dex-wish" style="width:100%;margin-top:12px">Ver candidatas y precios</button>`);
   $('#sc').addEventListener('click', closeSheet);
-  $('#dex-pick').addEventListener('click', () => pickCardSheet(async card => {
-    const prev = S.pokedexSlots[dex];
-    const history = prev ? [...(prev.history||[]), ...(prev.cardId?[{cardId:prev.cardId, from:prev.since||'', to:today()}]:[])] : [];
-    S.pokedexSlots[dex] = {cardId:card.id, since:today(), history};
-    if(qtyOf(card.id)===0) addCopy(card.id, {source:'pokedex'});
-    save(); closeSheet(); playTriage('new'); toast('Hueco #' + dex + ' ocupado por ' + card.name);
-    if(route.name==='goal') go('goal', route.params);
+  const grid = $('#dex-owned');
+  if(grid){
+    grid.innerHTML = owned.map(id => {
+      const card = cache['/cards/'+id] ? cache['/cards/'+id].d : {id, name:id};
+      return cardTile(card);
+    }).join('');
+    $$('#dex-owned [data-card]').forEach(el => el.addEventListener('click', () => {
+      const cardId = el.dataset.card;
+      const prev = (S.pokedexSlots || {})[dex];
+      const history = prev ? [...(prev.history||[]), ...(prev.cardId && prev.cardId!==cardId ? [{cardId:prev.cardId, from:prev.since||'', to:today()}] : [])] : [];
+      S.pokedexSlots = S.pokedexSlots || {};
+      S.pokedexSlots[dex] = {cardId, since:today(), history};
+      save(); closeSheet(); playTriage('new'); toast('Hueco #' + dex + ' ocupado');
+      if(route.name==='goal') go('goal', route.params);
+      if(route.name==='binder') go('binder', route.params);
+    }));
+  }
+  $('#dex-wish').addEventListener('click', () => pickCardSheet(async card => {
+    openCardDetail(card.id);
   }, SPECIES[dex-1]));
 }
 function pickCardSheet(onPick, preset=''){
@@ -1811,7 +1828,7 @@ async function viewBinder({locId, page=1}){
     playPlastic();
     if(reduced){ openCardDetail(b.dataset.pocket); return; }
     b.classList.add('pulled');
-    setTimeout(() => openCardDetail(b.dataset.pocket), 210);
+    setTimeout(() => { b.classList.remove('pulled'); openCardDetail(b.dataset.pocket); }, 210);
   }));
   $$('[data-dexslot]', view).forEach(b => b.addEventListener('click', () => dexSlotSheet(Number(b.dataset.dexslot))));
   $$('[data-empty]', view).forEach(b => b.addEventListener('click', () => {
@@ -2436,7 +2453,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
-    <span class="dymo green">Mesa de luz · v24</span><h1>Modo apertura</h1>
+    <span class="dymo green">Mesa de luz · v25</span><h1>Modo apertura</h1>
     <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, balanceo suave.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
