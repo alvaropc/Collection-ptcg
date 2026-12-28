@@ -2513,7 +2513,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
-    <span class="dymo green">Mesa de luz · v29</span><h1>Modo apertura</h1>
+    <span class="dymo green">Mesa de luz · v30</span><h1>Modo apertura</h1>
     <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, balanceo suave.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
@@ -2536,13 +2536,15 @@ async function viewScan(){
       </div><div class="scan-strip"></div>
       <div id="capture-ball" class="searching" aria-hidden="true"><div class="ball-top"></div><div class="ball-band"></div><div class="ball-btn"></div></div>
       <button id="scan-mute" class="scan-mute" aria-label="Silenciar sonidos del escáner"></button>
+      <button id="scan-torch" class="scan-torch" aria-pressed="false" aria-label="Linterna">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2h6v4l2 3v13H7V9l2-3z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 13v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
       <div id="capture-fx" hidden><div class="fx-sweep"></div><div class="fx-ring"></div><div class="fx-flash"></div></div>
       <div id="triage-slot"></div>
     </div>
     <div class="row wrap" style="margin-top:12px">
       <button class="btn grow" id="scan-shot">Escanear ahora</button>
       <button class="btn ghost" id="scan-auto">Pausar auto</button>
-      <button class="btn ghost" id="scan-torch" aria-pressed="false">Linterna</button>
       <button class="btn ghost" id="scan-byok">IA con mi clave</button>
     </div>
     <p class="tiny muted" id="scan-status">Escaneo continuo: pasa cartas por la guía, la bola se balancea mientras busca. Carta recta, código de abajo en la franja amarilla y sin brillo.</p>
@@ -2816,7 +2818,7 @@ async function viewScan(){
     try{
       torchOn = !torchOn;
       await track.applyConstraints({advanced:[{torch:torchOn}]});
-      btn.textContent = torchOn ? 'Linterna encendida' : 'Linterna';
+      btn.classList.toggle('on', torchOn);
       btn.setAttribute('aria-pressed', String(torchOn));
       if(torchOn) toast('Linterna encendida: si la funda refleja, inclina un poco la carta');
     }catch(e){ torchOn = false; toast('La linterna no respondió: ' + e.message); }
