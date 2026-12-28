@@ -177,6 +177,28 @@ function setCopyVariant(copy, variant){
   copy.variant = variant; save(); return copy;
 }
 
+/* Objetivo Pokedex redefinido por Alvaro (28-12-2026): un hueco solo
+   cuenta con carta holo/reverse o rareza superior. Comun/poco comun
+   sin brillo no entra en el binder. */
+function qualifiesForPokedex(card, variant){
+  if(variant === 'holo' || variant === 'reverse') return true;
+  const r = norm(card && card.rarity);
+  if(!r) return false;
+  return !/^(comun|poco comun|common|uncommon)$/.test(r);
+}
+function pokedexOwnedByDex(){
+  const byDex = {};
+  for(const c of S.copies){
+    if(c.qty <= 0) continue;
+    const cached = cache['/cards/'+c.cardId];
+    if(!cached) continue;
+    if(!qualifiesForPokedex(cached.d, c.variant)) continue;
+    const d = dexOfCard(cached.d);
+    if(d && !(byDex[d]||[]).includes(c.cardId)) (byDex[d] = byDex[d] || []).push(c.cardId);
+  }
+  return byDex;
+}
+
 /* ---------- tratamiento (cascada de la especificación) ---------- */
 function suggestTreatment(card, {isNew=true, inGoal=false} = {}){
   const p = cardPrice(card);
@@ -1351,17 +1373,12 @@ async function goalCards(g){
     const range = g.type==='generation' ? GENS[g.params.gen-1] : [1,1025];
     // Una pasada sobre lo que tienes, no 1025 x copias x especies:
     // eso congelaba la pantalla de Objetivos en el movil.
-    const ownedByDex = {};
-    for(const id of ownedCardIds()){
-      const c = cache['/cards/'+id];
-      const d = c ? dexOfCard(c.d) : null;
-      if(d) (ownedByDex[d] = ownedByDex[d] || []).push(id);
-    }
+    const ownedByDex = pokedexOwnedByDex();
     for(let dex = range[0]; dex <= range[1]; dex++){
       if(g.type==='legendary' && !LEGENDARY.has(dex)) continue;
       const slot = (S.pokedexSlots || {})[dex];
       const ownedIds = ownedByDex[dex] || [];
-      pushSlot('dex-'+dex, `#${dex} ${SPECIES[dex-1]}`, slot && slot.cardId ? [slot.cardId, ...ownedIds] : ownedIds);
+      pushSlot('dex-'+dex, `#${dex} ${SPECIES[dex-1]}`, slot && slot.cardId && ownedIds.includes(slot.cardId) ? [slot.cardId, ...ownedIds] : ownedIds);
       slots[slots.length-1].dex = dex;
     }
   } else if(g.type === 'set'){
@@ -1411,7 +1428,7 @@ async function viewGoals(){
     <div class="list" id="goal-list">${S.goals.length ? '<p class="muted">Calculando progreso…</p>' : '<div class="empty-note">Sin objetivos. Crea el primero abajo.</div>'}</div>
     <h2>Nuevo objetivo</h2>
     <div class="grid2">
-      <button class="obj" data-new="pokedex"><span class="dymo amber">Pokédex</span><p class="small muted">Una carta de cada Pokémon, mejorable hueco a hueco.</p></button>
+      <button class="obj" data-new="pokedex"><span class="dymo amber">Pokédex</span><p class="small muted">Una carta de cada Pokémon, solo holo/reverse o rareza superior. Común sin brillo no cuenta.</p></button>
       <button class="obj" data-new="legendary"><span class="dymo">Legendarios</span><p class="small muted">Legendarios y singulares.</p></button>
       <button class="obj" data-new="species"><span class="dymo">Un Pokémon</span><p class="small muted">Todas las cartas de quien elijas.</p></button>
       <button class="obj" data-new="set"><span class="dymo">Expansión</span><p class="small muted">Standard, parallel o master set.</p></button>
@@ -1616,14 +1633,12 @@ function deckSummary(g, p){
 }
 async function dexSlotSheet(dex){
   const slot = (S.pokedexSlots || {})[dex] || {cardId:null, history:[]};
-  const owned = ownedCardIds().filter(id => {
-    const c = cache['/cards/'+id]; return c && dexOfCard(c.d) === dex;
-  });
+  const owned = (pokedexOwnedByDex()[dex] || []);
   openSheet(`<div class="sheet-head"><span class="dymo">Hueco #${dex} · ${esc(SPECIES[dex-1])}</span>
     <button class="btn ghost small" id="sc">Cerrar</button></div>
     <p class="small muted">${slot.cardId ? 'Titular actual: ' + esc(slot.cardId)
       : owned.length ? 'Hueco vacío, pero tienes carta de esta especie: elige cuál lo ocupa.'
-      : 'Te falta esta especie. Un hueco solo se ocupa con una carta que tienes; cuando la consigas y la escanees, entrará sola.'}</p>
+      : 'Te falta esta especie en holo/reverse o rareza superior. Una común sin brillo no ocupa hueco; cuando consigas una que brille y la escanees, entrará sola.'}</p>
     ${slot.history && slot.history.length ? `<h3>Historial del hueco</h3><div class="list">${slot.history.map(h=>`<div class="list-item"><span class="grow small">${esc(h.cardId)}<br><span class="muted">${esc(h.from||'')} → ${esc(h.to||'hoy')}</span></span></div>`).join('')}</div>`:''}
     ${owned.length ? `<h3>Tus cartas de ${esc(SPECIES[dex-1])}</h3><div class="cardgrid" id="dex-owned"></div>` : ''}
     <button class="btn ghost" id="dex-wish" style="width:100%;margin-top:12px">Ver candidatas y precios</button>`);
@@ -2475,7 +2490,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
-    <span class="dymo green">Mesa de luz · v26</span><h1>Modo apertura</h1>
+    <span class="dymo green">Mesa de luz · v27</span><h1>Modo apertura</h1>
     <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, balanceo suave.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
@@ -2583,7 +2598,9 @@ async function viewScan(){
     const defVariant = card.variants && card.variants.holo && !card.variants.normal ? 'holo'
       : card.variants && card.variants.reverse && !card.variants.normal && !card.variants.holo ? 'reverse' : 'normal';
     if(mode === 'apertura' || mode === 'codigo'){
-      const linkedGoal = S.goals.find(g => g.binderId && goalContainsCard(g, card));
+      const linkedGoal = S.goals.find(g => g.binderId && goalContainsCard(g, card)
+        && (g.type !== 'pokedex' && g.type !== 'generation' && g.type !== 'legendary'
+            || qualifiesForPokedex(card, defVariant)));
       let goalPage = null, goalSlot = null;
       if(linkedGoal){
         try{

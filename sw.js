@@ -1,8 +1,8 @@
 /* Mesa del coleccionista service worker: red primero para el shell
    (las correcciones llegan al reabrir, sin quedarse en la version
    cacheada), cache como respaldo offline. */
-const CACHE = 'mesa-shell-v26';
-const SHELL = ['./', './index.html', './styles.css?v=26', './app.js?v=26', './manifest.webmanifest', './icon.svg', './icon-maskable.svg', './sounds-data.js?v=26'];
+const CACHE = 'mesa-shell-v27';
+const SHELL = ['./', './index.html', './styles.css?v=27', './app.js?v=27', './manifest.webmanifest', './icon.svg', './icon-maskable.svg', './sounds-data.js?v=27'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
