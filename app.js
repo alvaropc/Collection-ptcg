@@ -69,10 +69,26 @@ async function api(path, {force=false, ttl=1000*60*60*24*7} = {}){
 const getSeries = () => api('/series');
 const getSets = () => api('/sets');
 const getSet = id => api('/sets/' + encodeURIComponent(id));
-const getCard = (id, force=false) => api('/cards/' + encodeURIComponent(id), {force, ttl:1000*60*60*12});
+/* McDonald's 2026 (M26): TCGdex aun no tiene la coleccion. Catalogo
+   local de las 15 promos para que escaneo y busqueda las reconozcan. */
+const M26_NAMES = ['Decidueye','Chandelure','Palafin','Pikachu','Mimikyu','Lucario','Hawlucha','Tyranitar','Absol','Zoroark','Metagross','Jirachi','Eevee','Snorlax','Wooloo'];
+const M26_HOLO = new Set([2,3,4,5,6,8,12]);
+const LOCAL_CARDS = {};
+M26_NAMES.forEach((name,i) => {
+  const n = i+1, localId = String(n).padStart(3,'0');
+  LOCAL_CARDS['m26-'+localId] = {id:'m26-'+localId, localId, name, category:'Pokémon',
+    rarity: M26_HOLO.has(n) ? 'Promo holo confeti' : 'Promo',
+    set:{id:'m26', name:"McDonald's 2026"},
+    variants: M26_HOLO.has(n) ? {holo:true} : {normal:true}, image:null, pricing:null};
+});
+const getCard = async (id, force=false) => {
+  if(LOCAL_CARDS[id]){ cache['/cards/'+id] = {t:Date.now(), d:LOCAL_CARDS[id]}; return LOCAL_CARDS[id]; }
+  return api('/cards/' + encodeURIComponent(id), {force, ttl:1000*60*60*12});
+};
 async function searchCards(q){
   q = q.trim(); if(!q) return [];
-  const list = await api('/cards?name=' + encodeURIComponent(q), {ttl:1000*60*60});
+  const local = Object.values(LOCAL_CARDS).filter(c => c.name.toLowerCase().includes(q.toLowerCase()));
+  const list = [...local, ...await api('/cards?name=' + encodeURIComponent(q), {ttl:1000*60*60})];
   // Promos y expansiones recientes primero: la promo de la ETB (mep-117)
   // quedaba la 17a de los Kyogre y no salia en los 12 primeros.
   const rank = id => /^(mep|svp)-/.test(id) ? 0 : /^me\d/.test(id) ? 1 : /^sv\d/.test(id) ? 2 : 3;
@@ -84,7 +100,7 @@ async function searchCards(q){
 const limitlessImg = card => {
   if(!card || !card.set) return '';
   const set = String(card.set.id || '').toUpperCase();
-  if(!/^(MEP|SVP|SMP|XYP)$/.test(set)) return '';
+  if(!/^(MEP|SVP|SMP|XYP|M26)$/.test(set)) return '';
   const num = String(card.localId || '').replace(/\D/g,'').padStart(3,'0');
   return `https://limitlesstcg.nyc3.cdn.digitaloceanspaces.com/tpci/${set}/${set}_${num}_R_ES_LG.png`;
 };
@@ -2010,7 +2026,7 @@ async function getOcr(second){
   return w2;
 }
 /* OCR-PURE-START — funciones puras, testeables en Node (tests/ocr-parse.test.mjs) */
-const KNOWN_SET_CODES = ['DLR','MEG','PFL','ASC','POR','MEP','SVP','SVI','PAL','OBF','MEW','PAR','PAF','TEF','TWM','SFA','SCR','SSP','PRE','JTG','DRI','BLK','WHT'];
+const KNOWN_SET_CODES = ['M26','DLR','MEG','PFL','ASC','POR','MEP','SVP','SVI','PAL','OBF','MEW','PAR','PAF','TEF','TWM','SFA','SCR','SSP','PRE','JTG','DRI','BLK','WHT'];
 function editDistance1(a,b){
   if(Math.abs(a.length-b.length)>1) return false;
   if(a===b) return true;
@@ -2142,7 +2158,7 @@ async function ensureSetCodeMap(){
         setCodeMap[detail.d.abbreviation.official.toUpperCase()] = s.id;
     }
   }catch(e){ /* sin red: quedan los códigos conocidos */ }
-  Object.assign(setCodeMap, {DLR:'me06', MEG:'me01', PFL:'me02', ASC:'me02.5', POR:'me03', MEP:'mep', SVP:'svp', SVI:'sv01'});
+  Object.assign(setCodeMap, {M26:'m26', DLR:'me06', MEG:'me01', PFL:'me02', ASC:'me02.5', POR:'me03', MEP:'mep', SVP:'svp', SVI:'sv01'});
   return setCodeMap;
 }
 async function resolveCode(code, number, total){
@@ -2151,6 +2167,12 @@ async function resolveCode(code, number, total){
 }
 async function resolveCandidate(code, number, total){
   if(!code) return null;
+  if(code === 'M26'){
+    const card = LOCAL_CARDS['m26-' + String(parseInt(number,10)).padStart(3,'0')];
+    if(!card || (total && total !== 15)) return null;
+    cache['/cards/'+card.id] = {t:Date.now(), d:card};
+    return {card, totalExact: total === 15, official:15};
+  }
   const map = await ensureSetCodeMap();
   const setId = map[code];
   if(!setId) return null;
@@ -2516,7 +2538,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
-    <span class="dymo green">Mesa de luz · v31</span><h1>Modo apertura</h1>
+    <span class="dymo green">Mesa de luz · v32</span><h1>Modo apertura</h1>
     <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, balanceo suave.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
