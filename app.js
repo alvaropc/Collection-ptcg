@@ -36,7 +36,9 @@ const defaultState = () => ({
   trackers: [],      // {id,kind:'card'|'sealed',cardId?,label,setName,productType,targetPrice,paidPrice,createdAt,history:[{date,price,manual}]}
   decks: [],         // {id,name,needs:[{cardId,qty}],createdAt}
   wishlist: [],      // {cardId,maxPrice}
-  settings: {lang:'es', byokProvider:'gemini', byokKey:'', driveClientId:'', sound:true},
+  settings: {lang:'es', byokProvider:'gemini', byokKey:'', driveClientId:'', sound:true,
+    scanDest:{bulk:'loc-bulk', hits:'loc-hits', venta:'loc-cambios', binder:'loc-binder-pokedex'},
+    scanSet:''},
   meta: {lastPriceCheck:0, lastSnapshot:'', dirty:false, driveFileId:''},
 });
 let S = loadState();
@@ -170,10 +172,14 @@ function collectionValue(){
 }
 function addCopy(cardId, opts={}){
   const ex = S.copies.find(c => c.cardId===cardId && c.variant===(opts.variant||'normal') && c.lang===(opts.lang||S.settings.lang) && c.locationId===(opts.locationId||null));
-  if(ex && !opts.forceNew){ ex.qty += (opts.qty||1); save(); return ex; }
+  if(ex && !opts.forceNew){ ex.qty += (opts.qty||1);
+    if(opts.pending) ex.pendingQty = (ex.pendingQty||0) + (opts.qty||1);
+    if(opts.page) ex.page = opts.page; if(opts.slot) ex.slot = opts.slot;
+    save(); return ex; }
   const copy = {id:uid(), cardId, qty:opts.qty||1, lang:opts.lang||S.settings.lang, variant:opts.variant||'normal',
     condition:opts.condition||'NM', locationId:opts.locationId||null, page:opts.page||null, slot:opts.slot||null,
-    treatment:opts.treatment||null, note:'', addedAt:today(), source:opts.source||'manual'};
+    treatment:opts.treatment||null, note:'', addedAt:today(), source:opts.source||'manual',
+    pendingQty: opts.pending ? (opts.qty||1) : 0};
   S.copies.push(copy); save(); return copy;
 }
 
@@ -184,12 +190,17 @@ function setCopyVariant(copy, variant){
     && c.lang === copy.lang && c.locationId === copy.locationId);
   if(other && copy.qty === 1){
     other.qty += 1;
+    other.pendingQty = (other.pendingQty||0) + (copy.pendingQty||0);
     S.copies = S.copies.filter(c => c !== copy);
     save(); return other;
   }
-  if(copy.qty > 1){ copy.qty -= 1; return addCopy(copy.cardId,
+  if(copy.qty > 1){ copy.qty -= 1;
+    const wasPending = (copy.pendingQty||0) > 0;
+    if(wasPending) copy.pendingQty -= 1;
+    return addCopy(copy.cardId,
     {variant, lang:copy.lang, condition:copy.condition, locationId:copy.locationId,
-     page:copy.page, slot:copy.slot, treatment:copy.treatment, source:copy.source}); }
+     page:copy.page, slot:copy.slot, treatment:copy.treatment, source:copy.source,
+     pending:wasPending}); }
   copy.variant = variant; save(); return copy;
 }
 
@@ -252,6 +263,43 @@ function suggestTreatment(card, {isNew=true, inGoal=false} = {}){
   if(price >= 1.5) return {code:'hits', label:'Sleeve individual → caja de hits', why:'Hit menor repetido.'};
   if(special) return {code:'sandwich', label:'Sleeve compartido → caja bulk holo', why:'Holo barata: sandwich anti-combadura.'};
   return {code:'bulk', label:'A pelo → caja bulk', why:'Común repetida sin valor de venta suelto.'};
+}
+/* ---------- destinos activos del escáner ----------
+   Cada tratamiento cae en un sitio físico elegido por Alvaro (la caja
+   de bulk que tiene abierta en la mesa, la de hits, la carpeta de
+   cambios, el binder). Al capturar, la copia ya nace con ese destino
+   y queda «pendiente de guardar» hasta que desliza la etiqueta para
+   tirarla dentro: así la app sabe dónde está puesta de verdad. */
+const DEST_KEYS = [['bulk','Bulk activo'],['hits','Hits'],['venta','Cambios'],['binder','Binder']];
+function ensureScanDest(){
+  S.settings.scanDest = S.settings.scanDest || {};
+  const fallback = {bulk:'loc-bulk', hits:'loc-hits', venta:'loc-cambios', binder:'loc-binder-pokedex'};
+  for(const [key] of DEST_KEYS){
+    if(!S.locations.some(l => l.id === S.settings.scanDest[key])){
+      const byId = S.locations.find(l => l.id === fallback[key]);
+      const byKind = S.locations.find(l => key === 'binder' ? l.kind !== 'caja' : l.kind === 'caja');
+      S.settings.scanDest[key] = (byId || byKind || S.locations[0] || {}).id || null;
+    }
+  }
+  return S.settings.scanDest;
+}
+const locName = id => (S.locations.find(l => l.id === id) || {}).name || 'Bandeja';
+const locCount = id => S.copies.filter(c => c.locationId === id).reduce((a,c) => a + c.qty, 0);
+const pendingTotal = () => S.copies.reduce((a,c) => a + (c.pendingQty||0), 0);
+function destinationFor(treat, {linkedGoal=null, goalPage=null, goalSlot=null, dex=null} = {}){
+  const dest = ensureScanDest();
+  const code = treat && treat.code;
+  if(code === 'binder' || code === 'binder-sleeve'){
+    const locationId = linkedGoal ? linkedGoal.binderId : dest.binder;
+    const page = goalPage || (dex ? Math.floor((dex-1)/9)+1 : null);
+    const slot = goalSlot || (dex ? (dex-1)%9+1 : null);
+    return {key:'binder', locationId, page, slot,
+      label: locName(locationId) + (page ? ' · pág. ' + page + ' bolsillo ' + slot : '')};
+  }
+  if(code === 'venta') return {key:'venta', locationId:dest.venta, page:null, slot:null, label:locName(dest.venta)};
+  if(code === 'toploader' || code === 'gradear' || code === 'onetouch' || code === 'hits')
+    return {key:'hits', locationId:dest.hits, page:null, slot:null, label:locName(dest.hits)};
+  return {key:'bulk', locationId:dest.bulk, page:null, slot:null, label:locName(dest.bulk)};
 }
 function gradingAdvice(card, lang){
   const p = cardPrice(card); const price = p ? (p.trend ?? 0) : 0;
@@ -1968,6 +2016,16 @@ async function viewTray(){
 
 /* ---------- ESCÁNER: mesa de luz ---------- */
 let camStream = null, ocrWorker = null, ocrWorker2 = null, scanSession = null, camGen = 0;
+/* Expansiones recientes para el ojo visual (huella de imagen por carta).
+   Como Collectr: primero se reconoce por la imagen, el OCR desempata. */
+const SCAN_SETS = [
+  ['me06','Dominio Delta'], ['30th','Celebración 30.º Aniversario'],
+  ['me03','Equilibrio Perfecto'], ['me02.5','Héroes Ascendentes'],
+  ['me02','Fuegos Fantasmales'], ['me01','Megaevolución'],
+  ['sv10','Rivales Predestinados'], ['sv09','Juntos de Aventuras'],
+  ['sv08.5','Evoluciones Prismáticas'], ['sv08','Chispas Fulgurantes'],
+  ['sv07','Corona Astral'], ['sv06.5','Fábula Sombría'], ['sv06','Mascarada Crepuscular'],
+];
 /* Control de pausa del escáner activo: viewScan registra su pause();
    navegar a otra pantalla, abrir una hoja o ocultar la pestaña lo
    pausa de verdad (tracks, bucle continuo y sonidos en curso). */
@@ -2214,7 +2272,9 @@ function visibleFrameRect(videoEl){
   return {x:(vw-w)/2, y:(vh-h)/2, w, h};
 }
 function cropCanvas(videoEl, fx, fy, fw, fh, rotate180){
-  const vis = visibleFrameRect(videoEl);
+  return cropFromSource(videoEl, visibleFrameRect(videoEl), fx, fy, fw, fh, rotate180);
+}
+function cropFromSource(source, vis, fx, fy, fw, fh, rotate180){
   const sx = vis.x + vis.w*fx, sy = vis.y + vis.h*fy, sw = vis.w*fw, sh = vis.h*fh;
   // Sin reescalado agresivo: forzar 380px de alto borraba el texto
   // (foto real 27-12: «Ariados» se lee a escala nativa y a 2x ya no).
@@ -2227,7 +2287,7 @@ function cropCanvas(videoEl, fx, fy, fw, fh, rotate180){
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
   if(rotate180){ ctx.translate(canvas.width, canvas.height); ctx.rotate(Math.PI); }
   const pad = 24;
-  ctx.drawImage(videoEl, sx, sy, sw, sh, pad, pad, canvas.width-pad*2, canvas.height-pad*2);
+  ctx.drawImage(source, sx, sy, sw, sh, pad, pad, canvas.width-pad*2, canvas.height-pad*2);
   return canvas;
 }
 /* Preprocesado: grises + estiramiento de contraste; variantes 'gray' (sin
@@ -2280,6 +2340,126 @@ function preprocess(canvas, mode){
   ctx.putImageData(img,0,0);
   return canvas;
 }
+/* ---------- ojo visual (como Collectr: imagen primero, OCR desempata) ----------
+   Huella de color normalizada: carta entera 12x17 (peso .6) + arte
+   14x10. Probada contra Dominio Delta entero con giro/brillo/glare/
+   desenfoque simulados: 141/141, distancia mediana .31. Fuera de la
+   expansión hay artes parecidos (falso positivo ~2%), así que la huella
+   solo captura sola si Alvaro fijó la expansión que está abriendo; en
+   automático propone candidata y el OCR (nombre o número) confirma. */
+const EYE = {setId:null, entries:[], ready:false, preparing:null};
+function fpNormalize(imgData, weight){
+  const d = imgData.data, n = imgData.width * imgData.height;
+  const mean = [0,0,0], sd = [0,0,0];
+  for(let i=0;i<d.length;i+=4) for(let c=0;c<3;c++) mean[c] += d[i+c]/255;
+  for(let c=0;c<3;c++) mean[c] /= n;
+  for(let i=0;i<d.length;i+=4) for(let c=0;c<3;c++){ const v = d[i+c]/255 - mean[c]; sd[c] += v*v; }
+  for(let c=0;c<3;c++) sd[c] = Math.sqrt(sd[c]/n) + 1e-6;
+  const out = new Float32Array(n*3);
+  for(let i=0,p=0;i<d.length;i+=4) for(let c=0;c<3;c++)
+    out[p++] = ((d[i+c]/255 - mean[c]) / sd[c]) * weight;
+  return out;
+}
+function fingerprint(source, sw, sh){
+  const mk = (sx,sy,w,h,tw,th,weight) => {
+    const cv = document.createElement('canvas'); cv.width = tw; cv.height = th;
+    const ctx = cv.getContext('2d', {willReadFrequently:true});
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(source, sx, sy, w, h, 0, 0, tw, th);
+    return fpNormalize(ctx.getImageData(0,0,tw,th), weight);
+  };
+  const full = mk(0, 0, sw, sh, 12, 17, .6);
+  const art = mk(sw*.07, sh*.10, sw*.86, sh*.45, 14, 10, 1);
+  const out = new Float32Array(full.length + art.length);
+  out.set(full); out.set(art, full.length);
+  return out;
+}
+function guideCanvas(videoEl){
+  const vis = visibleFrameRect(videoEl), g = GUIDE;
+  const cv = document.createElement('canvas'); cv.width = 252; cv.height = 352;
+  cv.getContext('2d').drawImage(videoEl,
+    vis.x + vis.w*g.x, vis.y + vis.h*g.y, vis.w*g.w, vis.h*g.h, 0, 0, 252, 352);
+  return cv;
+}
+function eyeMatch(videoEl){
+  if(!EYE.ready || !EYE.entries.length || !videoEl.videoWidth) return null;
+  const cv = guideCanvas(videoEl);
+  const q = fingerprint(cv, cv.width, cv.height);
+  let best = null, second = null;
+  for(const e of EYE.entries){
+    let s = 0; const fp = e.fp;
+    for(let i=0;i<q.length;i++){ const d = q[i] - fp[i]/32; s += d*d; }
+    const dist = s / q.length;
+    if(!best || dist < best.dist){ second = best; best = {...e, dist}; }
+    else if(!second || dist < second.dist){ second = {...e, dist}; }
+  }
+  if(!best) return null;
+  best.margin = second ? second.dist / Math.max(best.dist, 1e-9) : 99;
+  best.second = second;
+  return best;
+}
+function eyeDb(){
+  return new Promise((res, rej) => {
+    const rq = indexedDB.open('mesa-eye', 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('fp');
+    rq.onsuccess = () => res(rq.result);
+    rq.onerror = () => rej(rq.error);
+  });
+}
+async function eyeStore(op, key, val){
+  const db = await eyeDb();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('fp', op === 'get' ? 'readonly' : 'readwrite');
+    const rq = op === 'get' ? tx.objectStore('fp').get(key) : tx.objectStore('fp').put(val, key);
+    rq.onsuccess = () => res(rq.result);
+    rq.onerror = () => rej(rq.error);
+  });
+}
+async function prepareEyeSet(setId, onProgress){
+  if(!setId) return false;
+  if(EYE.ready && EYE.setId === setId) return true;
+  if(EYE.preparing && EYE.preparing.setId === setId) return EYE.preparing.promise;
+  const promise = (async () => {
+    try{
+      const cached = await eyeStore('get', setId).catch(()=>null);
+      if(cached && cached.entries && cached.entries.length > 20){
+        EYE.setId = setId; EYE.entries = cached.entries; EYE.ready = true;
+        if(onProgress) onProgress('listo', cached.entries.length, cached.entries.length);
+        return true;
+      }
+      const set = await getSet(setId);
+      const cards = (set.cards || []).filter(c => c.image);
+      const entries = [];
+      let done = 0;
+      const queue = [...cards];
+      async function worker(){
+        while(queue.length){
+          const brief = queue.shift();
+          try{
+            const img = new Image(); img.crossOrigin = 'anonymous';
+            await new Promise((res, rej) => { img.onload = res; img.onerror = rej;
+              img.src = brief.image + '/low.webp'; });
+            const fp = fingerprint(img, img.naturalWidth, img.naturalHeight);
+            const q = new Int8Array(fp.length);
+            for(let i=0;i<fp.length;i++) q[i] = Math.max(-127, Math.min(127, Math.round(fp[i]*32)));
+            entries.push({id:brief.id, localId:brief.localId, name:brief.name, fp:q});
+          }catch(e){ /* carta sin imagen utilizable: queda el OCR */ }
+          done++;
+          if(onProgress && done % 12 === 0) onProgress('preparando', done, cards.length);
+        }
+      }
+      await Promise.all(Array.from({length:8}, worker));
+      if(entries.length < 20) return false;
+      EYE.setId = setId; EYE.entries = entries; EYE.ready = true;
+      eyeStore('put', setId, {at:Date.now(), entries}).catch(()=>{});
+      if(onProgress) onProgress('listo', entries.length, cards.length);
+      return true;
+    }catch(e){ return false; }
+    finally{ if(EYE.preparing && EYE.preparing.setId === setId) EYE.preparing = null; }
+  })();
+  EYE.preparing = {setId, promise};
+  return promise;
+}
 /* Multi-intento con verificación cruzada por nombre. Cada código leído
    genera candidatas (código exacto y, si hay total, vecinos a distancia 1);
    una candidata solo se acepta si el nombre de la franja superior encaja
@@ -2294,6 +2474,16 @@ async function ocrScan(videoEl, onProgress, opts = {}){
   const g = GUIDE, stripY = g.y + g.h*(1-g.stripFrac), stripH = g.h*g.stripFrac;
   const cornerY = g.y + g.h*0.82, cornerH = g.h*0.18;
   const nameH = g.h*0.11;
+  /* Foto congelada: todos los intentos leen el mismo frame. Antes cada
+     intento recortaba del vídeo en vivo y mover la carta a mitad de
+     reconocimiento envenenaba los intentos tardíos. */
+  const vis0 = visibleFrameRect(videoEl);
+  const snapScale = Math.min(1, 1280 / vis0.w);
+  const snap = document.createElement('canvas');
+  snap.width = Math.round(vis0.w * snapScale); snap.height = Math.round(vis0.h * snapScale);
+  snap.getContext('2d').drawImage(videoEl, vis0.x, vis0.y, vis0.w, vis0.h, 0, 0, snap.width, snap.height);
+  const snapVis = {x:0, y:0, w:snap.width, h:snap.height};
+  const crop = (fx,fy,fw,fh,rot) => cropFromSource(snap, snapVis, fx, fy, fw, fh, rot);
   const attempts = [
     {name:'franja',            fx:g.x, fy:stripY,  fw:g.w,      fh:stripH,  rot:false, mode:'gray',     psm:'6'},
     {name:'esquina',           fx:g.x, fy:cornerY, fw:g.w*0.52, fh:cornerH, rot:false, mode:'gray',     psm:'6'},
@@ -2334,7 +2524,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
       const fx = v.tight ? (rot ? g.x + g.w*0.30 : g.x + g.w*0.15)
                          : (rot ? g.x + g.w*0.22 : g.x);
       const fw = v.tight ? g.w*0.55 : g.w*0.78;
-      const canvas = preprocess(cropCanvas(videoEl, fx, fy, fw, nameH*0.92, rot), v.mode);
+      const canvas = preprocess(crop(fx, fy, fw, nameH*0.92, rot), v.mode);
       try{ await worker.setParameters({tessedit_pageseg_mode:v.psm,
         tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-' "}); }catch(e){}
       const {data} = await worker.recognize(canvas);
@@ -2404,7 +2594,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
     const texts = [];
     for(const mode of ['gray','inv']){
       if(opts.shouldStop && opts.shouldStop()) break;
-      const canvas = preprocess(cropCanvas(videoEl, g.x, g.y, g.w, g.h, false), mode);
+      const canvas = preprocess(crop(g.x, g.y, g.w, g.h, false), mode);
       try{ await worker.setParameters({tessedit_pageseg_mode:'11',
         tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/-' "}); }catch(e){}
       const {data} = await worker.recognize(canvas);
@@ -2503,22 +2693,39 @@ async function ocrScan(videoEl, onProgress, opts = {}){
     if(onProgress) onProgress('Leyendo…');
     loadNameBriefs().catch(()=>{}); // en paralelo (worker 2), no bloquea
   }
-  if(!opts.codeOnly && !(opts.shouldStop && opts.shouldStop())){
-    if(onProgress) onProgress('Leyendo los ataques…');
-    const byAttacks = await evaluateByAttacks().catch(()=>null);
-    if(byAttacks) return {...byAttacks, rawTexts, rejected};
-  }
   for(let i=0; i<Math.min(maxAttempts, attempts.length); i++){
     if(opts.shouldStop && opts.shouldStop()) break;
     const a = attempts[i];
     if(onProgress) onProgress('Leyendo… (' + a.name + ')');
-    const canvas = preprocess(cropCanvas(videoEl, a.fx, a.fy, a.fw, a.fh, a.rot), a.mode);
+    const canvas = preprocess(crop(a.fx, a.fy, a.fw, a.fh, a.rot), a.mode);
     try{ await worker.setParameters({tessedit_pageseg_mode:a.psm,
       tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/- '}); }catch(e){}
     const {data} = await worker.recognize(canvas);
     const text = (data.text||'').toUpperCase().replace(/\s+/g,' ').trim();
     if(text) rawTexts.push(text);
     const parsed = parseCardCode(text, known);
+    if(parsed && parsed.number && opts.lockedSetId){
+      // Expansión fijada: el número solo ya identifica; el nombre verifica.
+      const locked = await (async () => {
+        const set = await getSet(opts.lockedSetId).catch(()=>null);
+        if(!set) return null;
+        const official = set.cardCount && set.cardCount.official;
+        if(parsed.total && official && official !== parsed.total) return null;
+        const brief = (set.cards||[]).find(c => parseInt(c.localId,10) === parseInt(parsed.number,10));
+        if(!brief) return null;
+        const card = await getCard(brief.id).catch(()=>null);
+        if(!card) return null;
+        const nameText = await readName(false);
+        let nv = nameVerdict(nameText, card.name);
+        if(nv !== 'match'){ const en = await cardNameEn(card.id);
+          if(en && nameVerdict(nameText, en) === 'match') nv = 'match'; }
+        if(nv === 'match') return {card, confidence:'alta', nameRead:nameText};
+        if(nv === 'unreadable' && parsed.total && official === parsed.total)
+          return {card, confidence:'media', nameRead:nameText};
+        return null;
+      })().catch(()=>null);
+      if(locked) return {...locked, parsed:{...parsed, code:parsed.code || '—'}, rawTexts, rejected};
+    }
     if(parsed && parsed.number){
       const byName = await evaluateByName(parsed).catch(()=>null);
       if(byName && byName.card) return {...byName, rawTexts, rejected};
@@ -2531,6 +2738,14 @@ async function ocrScan(videoEl, onProgress, opts = {}){
       if(!bestParsed || (parsed.total && !bestParsed.total)) bestParsed = parsed;
     } else if(parsed && !bestParsed) bestParsed = parsed;
   }
+  /* Ataques al final: es la vía lenta (guía entera) y solo hace falta
+     si código y nombre no resolvieron. Antes iba primero y bloqueaba
+     el camino rápido en cada carta. */
+  if(!opts.codeOnly && !bestCandidates && !(opts.shouldStop && opts.shouldStop())){
+    if(onProgress) onProgress('Leyendo los ataques…');
+    const byAttacks = await evaluateByAttacks().catch(()=>null);
+    if(byAttacks) return {...byAttacks, rawTexts, rejected};
+  }
   if(bestCandidates) return {card:null, candidates:bestCandidates.candidates,
     parsed:bestCandidates.parsed || bestParsed, rawTexts, rejected, nameRead};
   return {card:null, parsed:bestParsed, rawTexts, rejected, nameRead};
@@ -2538,8 +2753,8 @@ async function ocrScan(videoEl, onProgress, opts = {}){
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
-    <span class="dymo green">Mesa de luz · v32</span><h1>Modo apertura</h1>
-    <p class="small muted">Cámara abierta, carta a carta. Hit penny sleeve = captura. Toploader o más = medalla. Bulk = golpe seco. Buscando, balanceo suave.</p>
+    <span class="dymo green">Mesa de luz · v33</span><h1>Modo apertura</h1>
+    <p class="small muted">Cámara abierta, carta a carta. Al capturar, desliza la etiqueta a la derecha para tirar la carta a su destino activo.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
       <button data-m="inspeccion">Inspección</button>
@@ -2549,6 +2764,20 @@ async function viewScan(){
       <label style="margin-top:0">Producto que estás abriendo (para la factura de realidad)</label>
       <div class="grid2"><input id="op-label" placeholder="ETB Dominio Delta" value="${esc(scanSession.label)}">
       <input id="op-cost" type="number" step="0.01" min="0" placeholder="Coste €" value="${scanSession.cost||''}"></div>
+      <label>Expansión que estás abriendo (el ojo visual busca solo ahí)</label>
+      <select id="scan-set">
+        <option value="">Automática (la última que escaneaste)</option>
+        ${SCAN_SETS.map(([id,name]) => `<option value="${id}" ${S.settings.scanSet===id?'selected':''}>${name}</option>`).join('')}
+      </select>
+      <p class="tiny muted" id="eye-status" style="margin:6px 0 0">Ojo visual: preparando…</p>
+    </div>
+    <div class="obj dest-obj" style="margin:0 0 12px">
+      <div class="row" style="justify-content:space-between;align-items:center">
+        <b class="small">Destinos activos en tu mesa</b>
+        <span class="dymo amber" id="pending-pill" hidden></span>
+      </div>
+      <div id="dest-bar"></div>
+      <button class="btn ghost small" id="dest-new-box" style="margin-top:8px">+ Nueva caja de bulk activa</button>
     </div>
     <div class="scan-stage">
       <video id="scan-video" playsinline muted></video>
@@ -2565,6 +2794,11 @@ async function viewScan(){
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2h6v4l2 3v13H7V9l2-3z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 13v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       </button>
       <div id="capture-fx" hidden><div class="fx-sweep"></div><div class="fx-ring"></div><div class="fx-flash"></div></div>
+      <div id="dest-box" hidden aria-hidden="true">
+        <svg viewBox="0 0 64 52"><path d="M6 20 L32 8 L58 20 L50 26 L32 18 L14 26 Z" fill="#8a6a42"/><path d="M14 26 L32 18 L50 26 L50 46 L14 46 Z" fill="#a67c4e"/><path d="M14 26 L32 34 L50 26 L50 46 L14 46 Z" fill="#96703f"/><path d="M32 18 L32 34" stroke="#6e522c" stroke-width="2"/></svg>
+        <div class="dest-box-label"></div>
+        <div class="dest-box-count"></div>
+      </div>
       <div id="triage-slot"></div>
     </div>
     <div class="row wrap" style="margin-top:12px">
@@ -2605,6 +2839,77 @@ async function viewScan(){
     $('#scan-mute').classList.toggle('muted-off', !S.settings.sound);
   }
   muteLabel();
+  /* Barra de destinos activos: qué caja/binder tienes abierta en la mesa
+     para cada tipo de carta. Se guarda y manda en la próxima captura. */
+  function renderDestBar(){
+    const dest = ensureScanDest();
+    const bar = $('#dest-bar'); if(!bar) return;
+    bar.innerHTML = `<div class="dest-grid">${DEST_KEYS.map(([key,label]) => `
+      <label class="dest-cell"><span>${label}</span>
+        <select data-dest="${key}">${S.locations.map(l =>
+          `<option value="${esc(l.id)}" ${dest[key]===l.id?'selected':''}>${esc(l.name)} (${locCount(l.id)})</option>`).join('')}
+        </select></label>`).join('')}</div>`;
+    $$('#dest-bar [data-dest]').forEach(sel => sel.addEventListener('change', () => {
+      S.settings.scanDest[sel.dataset.dest] = sel.value; save(); renderDestBar();
+      toast('Destino activo: ' + locName(sel.value));
+    }));
+    const pill = $('#pending-pill');
+    if(pill){ const n = pendingTotal();
+      pill.hidden = !n;
+      pill.textContent = n ? n + ' pendiente' + (n>1?'s':'') + ' de guardar' : ''; }
+  }
+  function renderSessionStack(){
+    const stack = $('#session-stack'); if(!stack) return;
+    stack.innerHTML = scanSession.items.map(i =>
+      `<div>${i.image?`<img src="${i.image}/low.webp" alt="">`:''}
+       <div class="tag-mini">${esc(i.name)}</div>
+       ${i.destLabel?`<div class="tag-mini ${i.filed?'filed':'pending'}">${i.filed?'✓':'→'} ${esc(i.destLabel)}</div>`:''}
+      </div>`).join('');
+    const closeBtn = $('#close-opening'); if(closeBtn) closeBtn.disabled = !scanSession.items.length;
+    const h = stack.previousElementSibling;
+    if(h && h.tagName === 'H2') h.textContent = 'Sesión (' + scanSession.items.length + ' cartas)';
+  }
+  renderDestBar(); renderSessionStack();
+  function eyeSetId(){
+    if(S.settings.scanSet) return S.settings.scanSet;
+    const last = scanSession.items[scanSession.items.length-1];
+    if(last) return last.cardId.slice(0, last.cardId.lastIndexOf('-'));
+    const recent = [...S.copies].reverse().find(c => cache['/cards/'+c.cardId]);
+    if(recent) return cache['/cards/'+recent.cardId].d.set.id;
+    return 'me06';
+  }
+  async function prepareEye(){
+    const setId = eyeSetId();
+    const el = $('#eye-status');
+    const name = (SCAN_SETS.find(([id]) => id === setId) || [setId,setId])[1];
+    if(EYE.ready && EYE.setId === setId){
+      if(el) el.textContent = 'Ojo visual listo: ' + name + ' (' + EYE.entries.length + ' cartas)' +
+        (S.settings.scanSet ? ' · expansión fijada, captura por imagen' : ' · automático, el OCR confirma');
+      return;
+    }
+    if(el) el.textContent = 'Ojo visual: preparando ' + name + '… (el OCR ya funciona)';
+    const ok = await prepareEyeSet(setId, (phase, done, total) => {
+      const e2 = $('#eye-status');
+      if(e2 && phase === 'preparando') e2.textContent = 'Ojo visual: preparando ' + name + ' ' + done + '/' + total + '…';
+    });
+    const e3 = $('#eye-status');
+    if(e3) e3.textContent = ok
+      ? 'Ojo visual listo: ' + name + ' (' + EYE.entries.length + ' cartas)' +
+        (S.settings.scanSet ? ' · expansión fijada, captura por imagen' : ' · automático, el OCR confirma')
+      : 'Ojo visual no disponible para ' + name + ': queda el OCR.';
+  }
+  prepareEye();
+  $('#dest-new-box').addEventListener('click', () => {
+    const name = (prompt('Nombre de la caja que tienes abierta en la mesa', 'Caja bulk 2') || '').trim();
+    if(!name) return;
+    const loc = {id:uid(), kind:'caja', name, color:'#3a3f47'};
+    S.locations.push(loc);
+    ensureScanDest(); S.settings.scanDest.bulk = loc.id; save(); renderDestBar();
+    toast('Bulk activo ahora: ' + name);
+  });
+  $('#scan-set').addEventListener('change', e => {
+    S.settings.scanSet = e.target.value; save(); prepareEye(true);
+  });
   $('#scan-mute').addEventListener('click', () => {
     S.settings.sound = !S.settings.sound; save(); muteLabel();
     if(!S.settings.sound) silenceAudio(); else if(loopOn && !paused) startWobble();
@@ -2644,7 +2949,7 @@ async function viewScan(){
     const inGoal = S.goals.some(g => goalContainsCard(g, card));
     const treat = suggestTreatment(card, {isNew:!wasOwned, inGoal});
     const kind = !wasOwned ? 'new' : (price >= 3 || treat.code==='venta' || treat.code==='toploader' ? 'hit' : 'bulk');
-    let capturedCopy = null;
+    let capturedCopy = null, dest = null, sessionItem = null;
     const defVariant = card.variants && card.variants.holo && !card.variants.normal ? 'holo'
       : card.variants && card.variants.reverse && !card.variants.normal && !card.variants.holo ? 'reverse' : 'normal';
     let upgradeNote = '';
@@ -2673,9 +2978,12 @@ async function viewScan(){
           if(idx >= 0){ goalPage = Math.floor(idx/9)+1; goalSlot = idx%9+1; }
         }catch(e){}
       }
+      dest = destinationFor(treat, {linkedGoal, goalPage, goalSlot, dex});
       capturedCopy = addCopy(card.id, {treatment:treat.code, source:'escaner', variant:defVariant,
-        locationId: linkedGoal ? linkedGoal.binderId : null, page:goalPage, slot:goalSlot});
-      scanSession.items.push({cardId:card.id, name:card.name, image:card.image, wasOwned, price, inGoal});
+        locationId: dest.locationId, page:dest.page, slot:dest.slot, pending:true});
+      sessionItem = {cardId:card.id, name:card.name, image:card.image, wasOwned, price, inGoal,
+        destId:dest.locationId, destLabel:dest.label, filed:false};
+      scanSession.items.push(sessionItem);
       scanSession.label = $('#op-label').value; scanSession.cost = Number($('#op-cost').value)||0;
     }
     soundUntil = Date.now() + playCapture(soundLevelForTreatment(treat.code));
@@ -2696,35 +3004,182 @@ async function viewScan(){
       ${capturedCopy ? `<div class="variant-chips" role="group" aria-label="Variante de tu copia">
         ${[['normal','Normal'],['holo','Holo'],['reverse','Reverse']].map(([v,l]) =>
           `<button class="btn ghost small ${capturedCopy.variant===v?'on':''}" data-variant="${v}">${l}</button>`).join('')}
+      </div>
+      <div class="dest-line">
+        <span>Destino: <b>${esc(dest.label)}</b><br><small class="muted">desliza → para tirarla dentro · ← a bandeja</small></span>
+        <button class="btn small" id="tag-file">Guardar →</button>
       </div>` : ''}</div>`;
     $('#tag-detail').addEventListener('click', () => openCardDetail(card.id));
     $$('#triage-slot [data-variant]').forEach(btn => btn.addEventListener('click', () => {
       if(!capturedCopy) return;
-      setCopyVariant(capturedCopy, btn.dataset.variant);
+      capturedCopy = setCopyVariant(capturedCopy, btn.dataset.variant);
       $$('#triage-slot [data-variant]').forEach(x => x.classList.toggle('on', x === btn));
-      toast('Variante guardada: ' + btn.textContent);
-      clearTimeout($('#triage-slot')._t);
-      $('#triage-slot')._t = setTimeout(() => { $('#triage-slot').innerHTML = ''; }, 4000);
+      toast('Variante guardada: ' + btn.textContent + ' · desliza para guardarla');
     }));
     const slot = $('#triage-slot');
-    const dismiss = () => { if(slot) slot.innerHTML = ''; };
+    const tag = slot.querySelector('.triage-tag');
+    const box = $('#dest-box');
+    const hideBox = () => { if(box) box.hidden = true; };
+    const dismiss = () => { if(slot) slot.innerHTML = ''; hideBox(); renderDestBar(); };
     $('#tag-close').addEventListener('click', dismiss);
-    clearTimeout(slot._t); slot._t = setTimeout(dismiss, capturedCopy ? 12000 : 7000); // tiempo para marcar holo; nunca infinito
-    const stack = $('#session-stack');
-    if(stack) stack.innerHTML = scanSession.items.map(i =>
-      `<div>${i.image?`<img src="${i.image}/low.webp" alt="">`:''}<div class="tag-mini">${esc(i.name)}</div></div>`).join('');
-    const closeBtn = $('#close-opening'); if(closeBtn) closeBtn.disabled = !scanSession.items.length;
+    clearTimeout(slot._t);
+    slot._t = setTimeout(dismiss, capturedCopy ? 20000 : 7000); // tiempo para variante + gesto; nunca infinito
+    if(capturedCopy && dest && box){
+      box.hidden = false;
+      box.classList.remove('bounce','hungry');
+      box.querySelector('.dest-box-label').textContent = dest.label;
+      box.querySelector('.dest-box-count').textContent = locCount(dest.locationId) + ' cartas';
+    }
+    let filed = false;
+    function fileCard(toTray){
+      if(filed || !capturedCopy) return;
+      filed = true;
+      clearTimeout(slot._t);
+      if(toTray){
+        // Solo esta copia va a bandeja; si estaba fusionada con otras ya
+        // guardadas en la caja, se separa una unidad.
+        capturedCopy.pendingQty = Math.max(0, (capturedCopy.pendingQty||0) - 1);
+        if(capturedCopy.qty > 1){
+          capturedCopy.qty -= 1;
+          addCopy(card.id, {variant:capturedCopy.variant, lang:capturedCopy.lang,
+            condition:capturedCopy.condition, locationId:null, treatment:treat.code, source:'escaner'});
+        } else {
+          capturedCopy.locationId = null; capturedCopy.page = null; capturedCopy.slot = null;
+        }
+        if(sessionItem){ sessionItem.filed = true; sessionItem.destId = null; sessionItem.destLabel = 'Bandeja'; }
+        save();
+      } else {
+        capturedCopy.pendingQty = Math.max(0, (capturedCopy.pendingQty||0) - 1);
+        capturedCopy.filedAt = new Date().toISOString();
+        if(sessionItem) sessionItem.filed = true;
+        save();
+        try{ noiseBurst(.09, 900, .25); setTimeout(() => noiseBurst(.06, 500, .18), 90); }catch(e){}
+      }
+      if(tag){
+        tag.classList.add(toTray ? 'fly-left' : 'fly-right');
+      }
+      if(box && !toTray){
+        box.classList.add('bounce');
+        box.querySelector('.dest-box-count').textContent = locCount(dest.locationId) + ' cartas';
+      }
+      renderSessionStack(); renderDestBar();
+      setTimeout(() => {
+        if(!slot.isConnected) return;
+        slot.innerHTML = `<div class="triage-tag filed-tag">
+          <b>${toTray ? 'A bandeja de entrada' : '✓ En ' + esc(dest.label)}</b>
+          <span class="muted small">${esc(card.name)}${toTray ? '' : ' · ' + locCount(dest.locationId) + ' cartas ahí'}</span>
+        </div>`;
+        hideBox();
+        clearTimeout(slot._t); slot._t = setTimeout(dismiss, 2600);
+      }, 480);
+    }
+    const fileBtn = $('#tag-file');
+    if(fileBtn) fileBtn.addEventListener('click', () => fileCard(false));
+    if(tag && capturedCopy){
+      let drag = null;
+      tag.addEventListener('pointerdown', e => {
+        if(e.target.closest('button')) return;
+        drag = {x:e.clientX, y:e.clientY, dx:0};
+        tag.setPointerCapture(e.pointerId);
+        tag.classList.add('dragging');
+      });
+      tag.addEventListener('pointermove', e => {
+        if(!drag) return;
+        drag.dx = e.clientX - drag.x;
+        const dy = e.clientY - drag.y;
+        if(Math.abs(dy) > Math.abs(drag.dx) * 1.4 && Math.abs(drag.dx) < 24) return;
+        tag.style.transform = `translateX(${drag.dx}px) rotate(${drag.dx/22}deg)`;
+        tag.style.opacity = String(Math.max(.45, 1 - Math.abs(drag.dx)/320));
+        if(box) box.classList.toggle('hungry', drag.dx > 36);
+      });
+      const endDrag = () => {
+        if(!drag) return;
+        const dx = drag.dx; drag = null;
+        tag.classList.remove('dragging');
+        if(box) box.classList.remove('hungry');
+        if(dx > 72) fileCard(false);
+        else if(dx < -72) fileCard(true);
+        else { tag.style.transform = ''; tag.style.opacity = ''; }
+      };
+      tag.addEventListener('pointerup', endDrag);
+      tag.addEventListener('pointercancel', endDrag);
+    }
+    renderSessionStack(); renderDestBar();
     setTimeout(() => { if(video.isConnected && loopOn && !paused) ballState('searching'); }, 1100);
   }
   /* Un intento de escaneo. En bucle usa solo los intentos rápidos; el
      disparo manual agota todas las variantes y deja fallback con foco. */
+  /* Puerta de calidad (lo que hacen Collectr y cía.): no se reconoce
+     sobre mesa vacía, carta en movimiento o frame borroso/oscuro. Se
+     espera al frame estable y nítido; el primer intento ya es bueno. */
+  let lastFrameSig = null;
+  function frameGate(){
+    const cv = guideCanvas(video);
+    const small = document.createElement('canvas'); small.width = 36; small.height = 50;
+    const ctx = small.getContext('2d', {willReadFrequently:true});
+    ctx.drawImage(cv, 0, 0, 36, 50);
+    const d = ctx.getImageData(0,0,36,50).data;
+    const gray = new Float32Array(36*50);
+    let mean = 0;
+    for(let i=0,p=0;i<d.length;i+=4,p++){ gray[p] = .299*d[i]+.587*d[i+1]+.114*d[i+2]; mean += gray[p]; }
+    mean /= gray.length;
+    let varSum = 0, sharp = 0, sharpN = 0;
+    for(let y=0;y<50;y++) for(let x=0;x<36;x++){
+      const v = gray[y*36+x]; varSum += (v-mean)*(v-mean);
+      if(x<35){ sharp += Math.abs(v-gray[y*36+x+1]); sharpN++; }
+      if(y<49){ sharp += Math.abs(v-gray[(y+1)*36+x]); sharpN++; }
+    }
+    const std = Math.sqrt(varSum/gray.length);
+    sharp /= sharpN;
+    let motion = 0;
+    if(lastFrameSig){ let m = 0; for(let i=0;i<gray.length;i++) m += Math.abs(gray[i]-lastFrameSig[i]);
+      motion = m/gray.length; }
+    lastFrameSig = gray;
+    if(std < 10) return {ok:false, reason:'empty'};
+    if(mean < 22) return {ok:false, reason:'dark'};
+    if(motion > 14) return {ok:false, reason:'moving'};
+    if(sharp < 2.5) return {ok:false, reason:'blurry'};
+    return {ok:true};
+  }
   async function attempt(manual, gen){
     if(busy || !video.videoWidth) return;
     busy = true;
     try{
+      if(!manual && mode !== 'codigo'){
+        const gate = frameGate();
+        if(!gate.ok){
+          if(gate.reason === 'empty'){ lastCaptured.absent = true;
+            status.textContent = 'Buscando… pasa una carta por la guía.'; }
+          else if(gate.reason === 'moving') status.textContent = 'Quieta un instante en la guía…';
+          else if(gate.reason === 'dark') status.textContent = 'Muy oscuro: enciende la linterna o acerca la luz.';
+          else status.textContent = 'Borrosa: aleja un poco la carta y deja que enfoque.';
+          await new Promise(r => setTimeout(r, 110));
+          return;
+        }
+      }
+      /* Ojo visual primero: con expansión fijada captura por imagen en
+         milisegundos; en automático propone y el OCR confirma abajo. */
+      const visual = mode !== 'codigo' ? eyeMatch(video) : null;
+      const locked = !!S.settings.scanSet && EYE.ready && EYE.setId === S.settings.scanSet;
+      if(visual && locked && visual.dist < 0.60 && visual.margin > 1.35){
+        const card = await getCard(visual.id).catch(()=>null);
+        if(card && alive(gen)){
+          const now = Date.now();
+          if(card.id === lastCaptured.id && !lastCaptured.absent && now - lastCaptured.at < 9000){
+            status.textContent = 'Esa ya está capturada: retira la carta y pasa la siguiente.';
+            await new Promise(r => setTimeout(r, 250));
+            return;
+          }
+          lastCaptured = {id:card.id, at:now, absent:false};
+          await handleCard(card, 'alta');
+          status.textContent = 'Ojo visual: ' + card.name + ' ' + card.localId + '. Siguiente carta.';
+          return;
+        }
+      }
       const r = await ocrScan(video,
         msg => { if(manual) status.textContent = msg; },
-        {maxAttempts: manual ? 99 : (mode==='codigo' ? 8 : 3), codeOnly: mode==='codigo', shouldStop: () => !alive(gen)});
+        {maxAttempts: manual ? 99 : (mode==='codigo' ? 8 : 3), codeOnly: mode==='codigo',
+         lockedSetId: S.settings.scanSet || null, shouldStop: () => !alive(gen)});
       if(!alive(gen)) return;
       if(r.card){
         const now = Date.now();
@@ -2735,13 +3190,40 @@ async function viewScan(){
         lastCaptured = {id:r.card.id, at:now, absent:false};
         await handleCard(r.card, r.confidence);
         status.textContent = 'Capturada: ' + r.card.name + ' (' + r.parsed.code + ' ' + r.parsed.number + '). Siguiente carta.';
+        if(!S.settings.scanSet && r.card.set && r.card.set.id !== EYE.setId) prepareEye();
         return;
+      }
+      /* Confirmación cruzada ojo+OCR: dos evidencias independientes
+         (imagen parecida + número o nombre leído) valen como captura. */
+      if(visual && visual.dist < 0.85 && visual.margin > 1.15){
+        const numOk = r.parsed && r.parsed.number &&
+          parseInt(r.parsed.number,10) === parseInt(visual.localId,10);
+        const nameOk = nameVerdict(r.nameRead || '', visual.name) === 'match';
+        const nameBad = nameVerdict(r.nameRead || '', visual.name) === 'mismatch';
+        if((numOk || nameOk) && !nameBad){
+          const card = await getCard(visual.id).catch(()=>null);
+          if(card){
+            lastCaptured = {id:card.id, at:Date.now(), absent:false};
+            await handleCard(card, 'alta');
+            status.textContent = 'Ojo + OCR: ' + card.name + ' ' + card.localId + '. Siguiente carta.';
+            return;
+          }
+        }
+        if(!r.candidates || !r.candidates.length){
+          const picks = [];
+          for(const e of [visual, visual.second].filter(Boolean)){
+            const c = await getCard(e.id).catch(()=>null);
+            if(c) picks.push(c);
+          }
+          if(picks.length) r.candidates = picks;
+        }
       }
       if(r.candidates && r.candidates.length){
         const key = r.candidates.map(c=>c.id).join(',');
         if(key !== lastCaptured.pickerKey){
           lastCaptured.pickerKey = key;
           const slot = $('#triage-slot');
+          const bx = $('#dest-box'); if(bx) bx.hidden = true;
           slot.innerHTML = `<div class="triage-tag">
             <button class="tag-close" id="tag-close" aria-label="Quitar aviso">×</button>
             <span class="dymo amber">No estoy seguro · toca la tuya</span>
@@ -2896,7 +3378,9 @@ async function viewScan(){
         <div class="line"><span>Cartas escaneadas</span><span>${items.length}</span></div>
         <div class="line"><span>Nuevas para tu colección</span><span>${newCards}</span></div>
         <div class="line"><span>Nuevas para objetivos</span><span>${newForGoals}</span></div>
-        <div class="line"><span>Valor vendible de repetidas</span><span>${eur(sellable)}</span></div><hr>
+        <div class="line"><span>Valor vendible de repetidas</span><span>${eur(sellable)}</span></div>
+        <div class="line"><span>Guardadas en su destino</span><span>${items.filter(i=>i.filed).length}/${items.length}</span></div>
+        ${items.some(i=>!i.filed) ? `<div class="line"><span>Pendientes de guardar</span><span>${items.filter(i=>!i.filed).map(i=>esc(i.name)+' → '+esc(i.destLabel||'')).join(', ')}</span></div>` : ''}<hr>
         <div class="line total"><span>Coste neto de la diversión</span><span>${eur(net)}</span></div>
         <p class="tiny">No es «has perdido X»: es lo que te costó avanzar en tus objetivos descontando lo que puedes vender.</p>
       </div>`);

@@ -401,3 +401,36 @@ main{padding:14px;max-width:980px;margin:0 auto}
   display:grid;place-items:center;cursor:pointer;backdrop-filter:blur(4px)}
 .scan-torch svg{width:24px;height:24px}
 .scan-torch.on{background:#f5c542;color:#1a1405;border-color:#f5c542}
+
+/* destinos activos + gesto de tirar la carta a su caja (v33) */
+.dest-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.dest-cell{display:flex;flex-direction:column;gap:3px;margin:0}
+.dest-cell span{font-size:.68rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.dest-cell select{width:100%}
+.dest-line{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;
+  border-top:1px dashed var(--line);padding-top:10px;font-size:.9rem}
+.triage-tag{touch-action:pan-y;z-index:5}
+.triage-tag.dragging{transition:none;cursor:grabbing}
+.triage-tag.fly-right{transition:transform .46s cubic-bezier(.3,-0.1,.6,1),opacity .46s;
+  transform:translate(62vw,-38vh) rotate(24deg) scale(.18)!important;opacity:0!important}
+.triage-tag.fly-left{transition:transform .4s ease-in,opacity .4s;
+  transform:translate(-70vw,6vh) rotate(-16deg) scale(.6)!important;opacity:0!important}
+.filed-tag{display:flex;flex-direction:column;gap:2px;border-color:#57c785}
+#dest-box{position:absolute;right:10px;top:34px;width:92px;z-index:4;text-align:center;
+  pointer-events:none;filter:drop-shadow(0 10px 16px rgba(0,0,0,.55));
+  animation:box-in .35s cubic-bezier(.2,1.4,.4,1)}
+#dest-box svg{width:76px;height:auto}
+.dest-box-label{background:rgba(16,19,24,.92);border:1px solid var(--amber);border-radius:7px;
+  font-size:.66rem;line-height:1.25;padding:3px 5px;color:#fff}
+.dest-box-count{font-size:.62rem;color:var(--amber);margin-top:2px;text-shadow:0 1px 4px #000}
+#dest-box.hungry{animation:box-hungry .32s ease-in-out infinite alternate}
+#dest-box.bounce{animation:box-bounce .55s cubic-bezier(.2,1.6,.4,1)}
+@keyframes box-in{from{transform:translateY(18px) scale(.7);opacity:0}to{transform:none;opacity:1}}
+@keyframes box-hungry{from{transform:scale(1.04) rotate(-2deg)}to{transform:scale(1.14) rotate(2deg)}}
+@keyframes box-bounce{0%{transform:scale(1)}35%{transform:scale(1.22,.82)}60%{transform:scale(.94,1.1)}100%{transform:scale(1)}}
+.session-stack .tag-mini.filed{color:#57c785}
+.session-stack .tag-mini.pending{color:var(--amber)}
+@media (prefers-reduced-motion:reduce){
+  #dest-box,#dest-box.hungry,#dest-box.bounce{animation-duration:.01s}
+  .triage-tag.fly-right,.triage-tag.fly-left{transition-duration:.01s}
+}
