@@ -264,6 +264,29 @@ function suggestTreatment(card, {isNew=true, inGoal=false} = {}){
   if(special) return {code:'sandwich', label:'Sleeve compartido → caja bulk holo', why:'Holo barata: sandwich anti-combadura.'};
   return {code:'bulk', label:'A pelo → caja bulk', why:'Común repetida sin valor de venta suelto.'};
 }
+/* ---------- ojo PSA 10: lo que parece bulk y no lo es ----------
+   Las Raras Ilustración baratas son el caso clásico: raw de 3-15 € y
+   PSA 10 de x10 a x50 (población baja, gem rate bajo). Sin fuente de
+   precios gradeados gratuita y fiable, esto es una estimación por
+   rareza, etiquetada como tal, con enlace para verificar ventas. */
+function psaSurprise(card){
+  const p = cardPrice(card);
+  const raw = p ? (p.trend ?? p.avg30 ?? 0) : 0;
+  if(!raw || raw > 60) return null;
+  const r = norm(card && card.rarity);
+  let mult = null, why = '';
+  if(/ilustracion especial/.test(r) && raw <= 60){ mult = [4,10]; why = 'Ilustración especial: en PSA 10 multiplica'; }
+  else if(/ilustracion/.test(r) && raw <= 25){ mult = [10,40]; why = 'Rara ilustración barata: el clásico que se dispara en PSA 10'; }
+  else if(/ultra/.test(r) && raw <= 15){ mult = [5,15]; why = 'Full art barata: en PSA 10 puede multiplicar'; }
+  else if(/promo/.test(r) && raw <= 15){ mult = [5,20]; why = 'Promo barata: población gradeada baja'; }
+  if(!mult) return null;
+  return {raw, lo: Math.round(raw*mult[0]), hi: Math.round(raw*mult[1]),
+    multLo: mult[0], multHi: mult[1], why};
+}
+function psaCheckUrl(card){
+  const q = encodeURIComponent(((card && card.name) || '') + ' ' + ((card && card.localId) || '') + ' PSA 10');
+  return 'https://www.ebay.es/sch/i.html?_nkw=' + q + '&LH_Sold=1&LH_Complete=1';
+}
 /* ---------- destinos activos del escáner ----------
    Cada tratamiento cae en un sitio físico elegido por Alvaro (la caja
    de bulk que tiene abierta en la mesa, la de hits, la carpeta de
@@ -302,6 +325,9 @@ function destinationFor(treat, {linkedGoal=null, goalPage=null, goalSlot=null, d
   return {key:'bulk', locationId:dest.bulk, page:null, slot:null, label:locName(dest.bulk)};
 }
 function gradingAdvice(card, lang){
+  const psa = psaSurprise(card);
+  if(psa) return 'OJO PSA 10: raw ' + eur(psa.raw) + ', pero en 10 puede valer ~' + eur(psa.lo) + '–' + eur(psa.hi) +
+    ' (x' + psa.multLo + '–x' + psa.multHi + ', estimación). No es bulk: toploader, revisa centrado y verifica ventas antes de gradear.';
   const p = cardPrice(card); const price = p ? (p.trend ?? 0) : 0;
   const threshold = (lang || S.settings.lang) === 'es' ? 120 : 80;
   if(price >= threshold) return 'Candidata a gradear solo si el centrado es 55/45 o mejor. En español la liquidez gradeada es baja: míralo en la lupa antes.';
@@ -2753,7 +2779,7 @@ async function ocrScan(videoEl, onProgress, opts = {}){
 async function viewScan(){
   scanSession = scanSession || {items:[], openingId:null, label:'', cost:0};
   view.innerHTML = `
-    <span class="dymo green">Mesa de luz · v33</span><h1>Modo apertura</h1>
+    <span class="dymo green">Mesa de luz · v34</span><h1>Modo apertura</h1>
     <p class="small muted">Cámara abierta, carta a carta. Al capturar, desliza la etiqueta a la derecha para tirar la carta a su destino activo.</p>
     <div class="seg" id="scan-mode">
       <button data-m="apertura" class="on">Apertura / añadir</button>
@@ -2947,8 +2973,12 @@ async function viewScan(){
     const wasOwned = qtyOf(card.id) > 0;
     const p = cardPrice(card); const price = p ? (p.trend ?? 0) : 0;
     const inGoal = S.goals.some(g => goalContainsCard(g, card));
-    const treat = suggestTreatment(card, {isNew:!wasOwned, inGoal});
-    const kind = !wasOwned ? 'new' : (price >= 3 || treat.code==='venta' || treat.code==='toploader' ? 'hit' : 'bulk');
+    let treat = suggestTreatment(card, {isNew:!wasOwned, inGoal});
+    const psa = psaSurprise(card);
+    if(psa && ['bulk','sandwich','binder','binder-sleeve','hits'].includes(treat.code))
+      treat = {code:'toploader', label:'Penny sleeve + toploader · ojo PSA 10',
+        why:'Parece bulk (' + eur(psa.raw) + ') pero en PSA 10 puede valer ~' + eur(psa.lo) + '–' + eur(psa.hi) + '.'};
+    const kind = psa ? 'hit' : !wasOwned ? 'new' : (price >= 3 || treat.code==='venta' || treat.code==='toploader' ? 'hit' : 'bulk');
     let capturedCopy = null, dest = null, sessionItem = null;
     const defVariant = card.variants && card.variants.holo && !card.variants.normal ? 'holo'
       : card.variants && card.variants.reverse && !card.variants.normal && !card.variants.holo ? 'reverse' : 'normal';
@@ -2999,7 +3029,9 @@ async function viewScan(){
       <div class="row" style="margin-top:8px">${card.image?`<img src="${imgUrl(card)}" style="width:52px;border-radius:6px">`:''}
       <span class="grow"><b>${esc(card.name)}</b> <span class="muted small">${esc(card.set.name)} ${esc(card.localId)}</span><br>
       <span class="small">${p?`~${eur(p.trend ?? p.avg30)} · `:''}${esc(treat.label)}</span>
-      ${upgradeNote?`<br><span class="dymo amber">${esc(upgradeNote)}</span>`:''}</span>
+      ${upgradeNote?`<br><span class="dymo amber">${esc(upgradeNote)}</span>`:''}
+      ${psa?`<br><span class="dymo amber">OJO PSA 10 · raw ${eur(psa.raw)} → en 10 ~${eur(psa.lo)}–${eur(psa.hi)} (x${psa.multLo}–x${psa.multHi} est.) · no es bulk</span>
+      <br><a class="small" href="${psaCheckUrl(card)}" target="_blank" rel="noopener">Ver ventas PSA 10 en eBay</a>`:''}</span>
       <button class="btn ghost small" id="tag-detail">Detalle</button></div>
       ${capturedCopy ? `<div class="variant-chips" role="group" aria-label="Variante de tu copia">
         ${[['normal','Normal'],['holo','Holo'],['reverse','Reverse']].map(([v,l]) =>
